@@ -1,0 +1,256 @@
+import { CompanyProfile, DEFAULT_SAMPLE_COMPANIES } from "@/types/company";
+import { InvoiceDocument } from "@/types/document";
+import { TemplateTheme, BUILTIN_TEMPLATES } from "@/types/template";
+import {
+  db,
+  getCurrentUser,
+  ensureAuthenticatedUser,
+  saveDocumentToFirestore,
+  deleteDocumentFromFirestore,
+  saveCompanyToFirestore,
+  saveTemplateToFirestore,
+} from "./firebase";
+import { doc, getDocs, collection, deleteDoc } from "firebase/firestore";
+
+const STORAGE_KEYS = {
+  COMPANIES: "quotai_saved_companies",
+  TEMPLATES: "quotai_saved_templates",
+  DOCUMENTS: "quotai_saved_documents",
+};
+
+/**
+ * Load Companies
+ */
+export async function getStoredCompanies(): Promise<CompanyProfile[]> {
+  if (typeof window === "undefined") return DEFAULT_SAMPLE_COMPANIES;
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      const snap = await getDocs(collection(db, `users/${user.uid}/companies`));
+      if (!snap.empty) {
+        const list: CompanyProfile[] = [];
+        snap.forEach((d) => list.push(d.data() as CompanyProfile));
+        localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(list));
+        return list;
+      }
+    } catch (err) {
+      console.warn("Firestore companies fetch failed, falling back to local:", err);
+    }
+  }
+
+  const raw = localStorage.getItem(STORAGE_KEYS.COMPANIES);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch (e) {}
+  }
+
+  localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(DEFAULT_SAMPLE_COMPANIES));
+  return DEFAULT_SAMPLE_COMPANIES;
+}
+
+/**
+ * Save Company
+ */
+export async function saveCompanyProfile(company: CompanyProfile): Promise<CompanyProfile[]> {
+  const list = await getStoredCompanies();
+  const index = list.findIndex((c) => c.id === company.id);
+  const updatedCompany = { ...company, updatedAt: Date.now() };
+
+  let updatedList: CompanyProfile[];
+  if (index >= 0) {
+    updatedList = [...list];
+    updatedList[index] = updatedCompany;
+  } else {
+    updatedList = [...list, { ...updatedCompany, createdAt: Date.now() }];
+  }
+
+  localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(updatedList));
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      await saveCompanyToFirestore(user.uid, updatedCompany);
+    } catch (err) {
+      console.error("Firestore company save failed:", err);
+    }
+  }
+
+  return updatedList;
+}
+
+/**
+ * Delete Company
+ */
+export async function deleteCompanyProfile(companyId: string): Promise<CompanyProfile[]> {
+  const list = await getStoredCompanies();
+  const updatedList = list.filter((c) => c.id !== companyId);
+  localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(updatedList));
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      await deleteDoc(doc(db, `users/${user.uid}/companies`, companyId));
+    } catch (err) {
+      console.error("Firestore company delete failed:", err);
+    }
+  }
+
+  return updatedList;
+}
+
+/**
+ * Load Templates
+ */
+export async function getStoredTemplates(): Promise<TemplateTheme[]> {
+  if (typeof window === "undefined") return BUILTIN_TEMPLATES;
+
+  const raw = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
+  let customTemplates: TemplateTheme[] = [];
+  if (raw) {
+    try {
+      customTemplates = JSON.parse(raw);
+    } catch (e) {}
+  }
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      const snap = await getDocs(collection(db, `users/${user.uid}/templates`));
+      if (!snap.empty) {
+        const firestoreTemplates: TemplateTheme[] = [];
+        snap.forEach((d) => firestoreTemplates.push(d.data() as TemplateTheme));
+        customTemplates = firestoreTemplates;
+        localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(customTemplates));
+      }
+    } catch (err) {
+      console.warn("Firestore templates fetch fallback:", err);
+    }
+  }
+
+  const allTemplates = [...BUILTIN_TEMPLATES];
+  for (const custom of customTemplates) {
+    if (!allTemplates.some((t) => t.id === custom.id)) {
+      allTemplates.push(custom);
+    }
+  }
+
+  return allTemplates;
+}
+
+/**
+ * Save Custom Template
+ */
+export async function saveCustomTemplate(template: TemplateTheme): Promise<TemplateTheme[]> {
+  const raw = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
+  let customList: TemplateTheme[] = [];
+  if (raw) {
+    try {
+      customList = JSON.parse(raw);
+    } catch (e) {}
+  }
+
+  const index = customList.findIndex((t) => t.id === template.id);
+  if (index >= 0) {
+    customList[index] = template;
+  } else {
+    customList.push(template);
+  }
+
+  localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(customList));
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      await saveTemplateToFirestore(user.uid, template);
+    } catch (err) {
+      console.error("Firestore template save failed:", err);
+    }
+  }
+
+  return getStoredTemplates();
+}
+
+/**
+ * Load Saved Invoices / Quotations
+ */
+export async function getSavedDocuments(): Promise<InvoiceDocument[]> {
+  if (typeof window === "undefined") return [];
+
+  const raw = localStorage.getItem(STORAGE_KEYS.DOCUMENTS);
+  let docs: InvoiceDocument[] = [];
+  if (raw) {
+    try {
+      docs = JSON.parse(raw);
+    } catch (e) {}
+  }
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      const snap = await getDocs(collection(db, `users/${user.uid}/documents`));
+      if (!snap.empty) {
+        const firestoreDocs: InvoiceDocument[] = [];
+        snap.forEach((d) => firestoreDocs.push(d.data() as InvoiceDocument));
+        docs = firestoreDocs;
+        localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(docs));
+      }
+    } catch (err) {
+      console.warn("Firestore documents fetch fallback:", err);
+    }
+  }
+
+  return docs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+/**
+ * Save Invoice / Quotation Document to Cloud & Local
+ */
+export async function saveDocument(docData: InvoiceDocument): Promise<InvoiceDocument[]> {
+  const docs = await getSavedDocuments();
+  const index = docs.findIndex((d) => d.id === docData.id);
+  const updatedDoc = { ...docData, updatedAt: Date.now() };
+
+  let updatedList: InvoiceDocument[];
+  if (index >= 0) {
+    updatedList = [...docs];
+    updatedList[index] = updatedDoc;
+  } else {
+    updatedList = [updatedDoc, ...docs];
+  }
+
+  localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(updatedList));
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      await saveDocumentToFirestore(user.uid, updatedDoc);
+    } catch (err) {
+      console.error("Firestore document save error:", err);
+    }
+  }
+
+  return updatedList;
+}
+
+/**
+ * Delete Document
+ */
+export async function deleteDocument(docId: string): Promise<InvoiceDocument[]> {
+  const docs = await getSavedDocuments();
+  const updatedList = docs.filter((d) => d.id !== docId);
+  localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(updatedList));
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      await deleteDocumentFromFirestore(user.uid, docId);
+    } catch (err) {
+      console.error("Firestore document delete error:", err);
+    }
+  }
+
+  return updatedList;
+}

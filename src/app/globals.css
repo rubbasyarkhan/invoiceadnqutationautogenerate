@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+@source "../**/*.{js,ts,jsx,tsx,mdx}";
+@source "../../**/*.{js,ts,jsx,tsx,mdx}";
+
+:root {
+  --font-inter: var(--font-inter, system-ui, -apple-system, sans-serif);
+  --font-outfit: var(--font-outfit, system-ui, -apple-system, sans-serif);
+}
+
+body {
+  font-family: var(--font-inter);
+  background-color: #f8fafc;
+  color: #0f172a;
+  margin: 0;
+  padding: 0;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* A4 Sheet Dimensions & Crisp Paper Styling */
+.a4-page {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 16mm 18mm;
+  margin: 0 auto;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04);
+  border: 1px solid #e2e8f0;
+}
+
+/* Editable in-place field styling */
+.editable-field {
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  border-radius: 4px;
+  padding: 1px 4px;
+  margin: -1px -4px;
+  outline: none;
+}
+
+.editable-field:hover {
+  background-color: #f1f5f9;
+  cursor: text;
+}
+
+.editable-field:focus {
+  background-color: #ffffff;
+  box-shadow: 0 0 0 2px #6366f1;
+}
+
+@media screen and (max-width: 900px) {
+  .a4-page {
+    width: 100%;
+    min-height: auto;
+    padding: 1.25rem;
+  }
+}
+
+/* Print Specific Rules */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .a4-page {
+    width: 100% !important;
+    min-height: 100vh !important;
+    margin: 0 !important;
+    padding: 14mm 16mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-after: always;
+  }
+}
