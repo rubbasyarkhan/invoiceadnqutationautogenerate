@@ -71,14 +71,14 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
 
       {/* Clean High-Contrast Prompt Box */}
       <div className="rounded-2xl bg-white border border-slate-200 p-3.5 shadow-sm focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-100 transition-all">
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex items-center space-x-2">
-            <Wand2 className="w-4 h-4 text-teal-700" />
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
-              AI Set Builder (Quotation + Invoice + DC)
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="flex items-center space-x-1.5 min-w-0">
+            <Wand2 className="w-4 h-4 text-teal-700 shrink-0" />
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-800 truncate">
+              AI Set Builder (Quote + Inv + DC)
             </span>
           </div>
-          <span className="text-[11px] text-slate-500 font-medium truncate max-w-[160px]">
+          <span className="text-[11px] text-slate-500 font-medium truncate max-w-[145px] shrink-0">
             <strong className="text-slate-900">{companyName}</strong>
           </span>
         </div>

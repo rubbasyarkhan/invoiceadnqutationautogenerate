@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
 import { TemplateTheme } from "@/types/template";
 import { CompanyProfile } from "@/types/company";
 
@@ -28,6 +27,7 @@ export async function POST(req: NextRequest) {
       // Fallback heuristic parser for local testing
       extractedData = fallbackDocumentAnalyzer(rawText, fileName);
     } else {
+      const { GoogleGenAI } = await import("@google/genai");
       const ai = new GoogleGenAI({ apiKey });
 
       const prompt = `

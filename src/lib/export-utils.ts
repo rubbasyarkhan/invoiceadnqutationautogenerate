@@ -9,15 +9,24 @@ const colorCache = new Map<string, string>();
  * Converts modern CSS color functions (oklch, oklab, lab, lch, color-mix, color)
  * into standard rgb()/rgba() strings supported by html2canvas 1.4.x.
  */
+function hasModernCssColor(cssText: string): boolean {
+  return (
+    Boolean(cssText) &&
+    (cssText.includes("oklch") ||
+      cssText.includes("oklab") ||
+      cssText.includes("color-mix") ||
+      cssText.includes("lch(") ||
+      cssText.includes("lab(") ||
+      cssText.includes("color("))
+  );
+}
+
+/**
+ * Converts modern CSS color functions (oklch, oklab, lab, lch, color-mix, color)
+ * into standard rgb()/rgba() strings supported by html2canvas 1.4.x.
+ */
 function convertModernCssColorsInString(cssText: string): string {
-  if (
-    !cssText ||
-    (!cssText.includes("oklch") &&
-      !cssText.includes("oklab") &&
-      !cssText.includes("color-mix") &&
-      !cssText.includes("lch(") &&
-      !cssText.includes("lab("))
-  ) {
+  if (!hasModernCssColor(cssText)) {
     return cssText;
   }
 
@@ -37,7 +46,7 @@ function convertModernCssColorsInString(cssText: string): string {
     if (cached) return cached;
 
     const context = getCtx();
-    if (!context) return "#0f172a";
+    if (!context) return "rgb(15, 23, 42)";
 
     try {
       context.clearRect(0, 0, 1, 1);
@@ -57,7 +66,7 @@ function convertModernCssColorsInString(cssText: string): string {
   };
 
   // Scan balanced parentheses for modern color functions
-  const fnNames = ["color-mix(", "oklch(", "oklab(", "lch(", "lab("];
+  const fnNames = ["color-mix(", "oklch(", "oklab(", "lch(", "lab(", "color("];
   let out = "";
   let i = 0;
 
@@ -92,62 +101,119 @@ function convertModernCssColorsInString(cssText: string): string {
   return out;
 }
 
+const COLOR_STYLE_PROPS = [
+  "color",
+  "background-color",
+  "border-top-color",
+  "border-right-color",
+  "border-bottom-color",
+  "border-left-color",
+  "outline-color",
+  "text-decoration-color",
+  "caret-color",
+  "column-rule-color",
+  "fill",
+  "stroke",
+  "stop-color",
+  "flood-color",
+  "lighting-color",
+  "box-shadow",
+  "text-shadow",
+  "background-image",
+];
+
 /**
- * Normalizes cloned document stylesheets and transforms so html2canvas renders Tailwind v4 cleanly
+ * Normalizes cloned document stylesheets, HTML elements, and SVG elements so html2canvas
+ * renders Tailwind v4 without ever encountering unsupported oklch()/color() functions.
  */
 function sanitizeClonedDocumentForHtml2Canvas(clonedDoc: Document) {
   try {
-    // 1. Replace modern CSS colors in inline <style> tags
-    clonedDoc.querySelectorAll("style").forEach((styleEl) => {
-      if (styleEl.textContent) {
-        styleEl.textContent = convertModernCssColorsInString(styleEl.textContent);
-      }
-    });
-
-    // 2. Convert linked stylesheets from live document into sanitized <style> tags
+    // 1. Unconditionally serialize ALL CSSOM rules from live document.styleSheets
+    //    (covers both Next.js dev CSSOM <style> tags and production <link> stylesheets)
+    let combinedRules = "";
     const liveSheets = Array.from(document.styleSheets);
-    const clonedLinks = Array.from(clonedDoc.querySelectorAll('link[rel="stylesheet"]'));
-
-    if (clonedLinks.length > 0 && liveSheets.length > 0) {
-      let combinedRules = "";
-      for (const sheet of liveSheets) {
-        try {
-          const rules = Array.from(sheet.cssRules || []);
-          for (const rule of rules) {
-            combinedRules += rule.cssText + "\n";
-          }
-        } catch {
-          // Cross-origin font sheet; safe to leave link or ignore
+    for (const sheet of liveSheets) {
+      try {
+        const rules = Array.from(sheet.cssRules || []);
+        for (const rule of rules) {
+          combinedRules += rule.cssText + "\n";
         }
-      }
-
-      if (combinedRules) {
-        const sanitizedCss = convertModernCssColorsInString(combinedRules);
-        const injectedStyle = clonedDoc.createElement("style");
-        injectedStyle.textContent = sanitizedCss;
-        clonedDoc.head.appendChild(injectedStyle);
-        clonedLinks.forEach((lnk) => {
-          const href = lnk.getAttribute("href") || "";
-          if (!href.includes("fonts.googleapis")) {
-            lnk.remove();
-          }
-        });
+      } catch {
+        // Cross-origin Google Fonts sheet; safe to leave its <link>
       }
     }
 
-    // 3. Reset any preview zoom transform & unhide offscreen export container
+    // Remove all <style> and non-font <link rel="stylesheet"> tags in clonedDoc
+    clonedDoc.querySelectorAll("style").forEach((s) => s.remove());
+    clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((lnk) => {
+      const href = lnk.getAttribute("href") || "";
+      if (!href.includes("fonts.googleapis")) {
+        lnk.remove();
+      }
+    });
+
+    if (combinedRules) {
+      const injectedStyle = clonedDoc.createElement("style");
+      injectedStyle.textContent = convertModernCssColorsInString(combinedRules);
+      clonedDoc.head.appendChild(injectedStyle);
+    }
+
+    // 2. Reset preview zoom transform & unhide offscreen export container
     const zoomCanvas = clonedDoc.getElementById("invoice-document-canvas");
     if (zoomCanvas) {
       zoomCanvas.style.transform = "none";
     }
-    const hiddenSet = clonedDoc.getElementById("complete-set-export-container");
-    if (hiddenSet) {
-      hiddenSet.style.position = "static";
-      hiddenSet.style.left = "0";
-      hiddenSet.style.top = "0";
-      hiddenSet.style.opacity = "1";
-      hiddenSet.style.pointerEvents = "auto";
-      hiddenSet.style.zIndex = "1";
+    ["complete-set-export-container", "complete-set-offscreen-container"].forEach(
+      (cid) => {
+        const el = clonedDoc.getElementById(cid);
+        if (el) {
+          el.style.position = "static";
+          el.style.left = "0";
+          el.style.top = "0";
+          el.style.opacity = "1";
+          el.style.pointerEvents = "auto";
+          el.style.zIndex = "1";
+        }
+      }
+    );
+
+    // 3. Inline-sanitize computed color & SVG properties on every element in clonedDoc.body
+    const win = clonedDoc.defaultView;
+    if (win && clonedDoc.body) {
+      const allEls = clonedDoc.body.querySelectorAll("*");
+      allEls.forEach((node) => {
+        const el = node as HTMLElement | SVGElement;
+        if (!el.style) return;
+
+        // Sanitize inline style attribute first if present
+        const rawInline = el.getAttribute("style");
+        if (rawInline && hasModernCssColor(rawInline)) {
+          el.setAttribute("style", convertModernCssColorsInString(rawInline));
+        }
+
+        const cs = win.getComputedStyle(el);
+        for (const prop of COLOR_STYLE_PROPS) {
+          const val = cs.getPropertyValue(prop);
+          if (val && hasModernCssColor(val)) {
+            el.style.setProperty(
+              prop,
+              convertModernCssColorsInString(val),
+              "important"
+            );
+          }
+        }
+
+        // Ensure SVG icons have explicit RGB stroke/color so SVGElementContainer never sees oklch
+        if (el.tagName && el.tagName.toLowerCase() === "svg") {
+          const resolvedColor = convertModernCssColorsInString(
+            cs.getPropertyValue("color") || "rgb(100, 116, 139)"
+          );
+          el.style.setProperty("color", resolvedColor, "important");
+          if (el.getAttribute("stroke") === "currentColor") {
+            el.setAttribute("stroke", resolvedColor);
+          }
+        }
+      });
     }
   } catch (err) {
     console.warn("Clone style normalization warning:", err);
@@ -186,7 +252,6 @@ async function renderPagesToPdf(pages: HTMLElement[], filename: string): Promise
       const imgWidthMm = pdfWidth;
       const imgHeightMm = (canvas.height * pdfWidth) / canvas.width;
 
-      // If fits on 1 A4 page (with 4% tolerance so minor padding doesn't create blank 2nd page)
       if (imgHeightMm <= pdfHeight * 1.04) {
         if (!isFirstPdfPage) pdf.addPage();
         isFirstPdfPage = false;
@@ -194,7 +259,6 @@ async function renderPagesToPdf(pages: HTMLElement[], filename: string): Promise
         const renderHeight = Math.min(imgHeightMm, pdfHeight);
         pdf.addImage(imgData, "JPEG", 0, 0, imgWidthMm, renderHeight, undefined, "FAST");
       } else {
-        // Slice tall canvas cleanly across multiple A4 pages preserving exact aspect ratio
         const pxPerMm = canvas.width / pdfWidth;
         const pageHeightPx = Math.floor(pdfHeight * pxPerMm);
         let offsetY = 0;
@@ -238,6 +302,12 @@ async function renderPagesToPdf(pages: HTMLElement[], filename: string): Promise
   } catch (error) {
     console.error("PDF generation failed:", error);
     return false;
+  } finally {
+    if (typeof document !== "undefined") {
+      document
+        .querySelectorAll(".html2canvas-container")
+        .forEach((iframe) => iframe.remove());
+    }
   }
 }
 
@@ -251,6 +321,7 @@ export async function exportCompleteSetToPdf(
 ): Promise<boolean> {
   const setContainer =
     document.getElementById("complete-set-export-container") ||
+    document.getElementById("complete-set-offscreen-container") ||
     document.getElementById("invoice-document-canvas");
 
   if (!setContainer) {
@@ -275,7 +346,9 @@ export async function exportToPdf(
   filename?: string
 ): Promise<boolean> {
   const effectiveType = targetType || doc.type;
-  const setContainer = document.getElementById("complete-set-export-container");
+  const setContainer =
+    document.getElementById("complete-set-export-container") ||
+    document.getElementById("complete-set-offscreen-container");
   const canvasContainer = document.getElementById("invoice-document-canvas");
 
   let pageEl: HTMLElement | null = null;

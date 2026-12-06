@@ -17,6 +17,7 @@ import {
   recalculateDocument,
   DEFAULT_CURRENCIES,
 } from "@/lib/math-engine";
+import { fallbackConversationalExtraction } from "@/lib/ai-extractor";
 import {
   getStoredCompanies,
   saveCompanyProfile,
@@ -252,24 +253,36 @@ export default function Home() {
     if (!prompt || !prompt.trim()) return;
     setIsGeneratingAI(true);
     try {
-      const response = await fetch("/api/ai/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt,
-          companyContext: activeCompany,
-          currentDoc,
-        }),
-      });
+      let extracted: any = null;
 
-      let resData: any = {};
       try {
-        resData = await response.json();
-      } catch (jsonErr) {
-        console.warn("JSON parse issue:", jsonErr);
+        const response = await fetch("/api/ai/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt,
+            companyContext: activeCompany,
+            currentDoc,
+          }),
+        });
+
+        if (response.ok) {
+          const resData = await response.json();
+          if (resData?.success && resData?.data) {
+            extracted = resData.data;
+          }
+        }
+      } catch (netErr) {
+        console.warn("API fetch fallback to local parser:", netErr);
       }
 
-      const extracted = resData?.data || {};
+      if (!extracted) {
+        extracted = fallbackConversationalExtraction(
+          prompt,
+          activeCompany,
+          currentDoc
+        );
+      }
 
       const updatedCompany = extracted.company
         ? { ...currentDoc.company, ...extracted.company }

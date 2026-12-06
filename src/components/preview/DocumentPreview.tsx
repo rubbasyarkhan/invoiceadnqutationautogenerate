@@ -225,17 +225,17 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
       </div>
 
       {/* Canvas Viewport */}
-      <div className="flex-1 overflow-auto p-4 sm:p-7 flex justify-center items-start bg-slate-200/50 print-visible-container">
+      <div className="flex-1 overflow-auto p-4 sm:p-6 bg-slate-200/50 print-visible-container">
         <div
           id="invoice-document-canvas"
-          className="transition-transform duration-200 origin-top"
+          className="transition-transform duration-200 origin-top mx-auto w-fit"
           style={{ transform: `scale(${zoom})` }}
         >
           {previewMode === "set" ? (
             <div id="complete-set-export-container" className="space-y-8 print:space-y-0">
               {setPages.map((entry) => (
                 <div key={entry.type} className="space-y-2 print:space-y-0">
-                  <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow no-print">
+                  <div className="flex items-center justify-between px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold shadow no-print">
                     <span>{entry.label}</span>
                     <span className="font-mono text-amber-300">
                       Aligned Serial: {entry.badge}
@@ -255,7 +255,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
           ensuring 1-click "Download Complete Set PDF (3-in-1)" always works in one go! */}
       {previewMode !== "set" && (
         <div
-          id="complete-set-export-container"
+          id="complete-set-offscreen-container"
           aria-hidden="true"
           className="no-print"
           style={{
