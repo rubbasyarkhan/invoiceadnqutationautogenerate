@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { InvoiceDocument } from "@/types";
+import React, { useState, useEffect } from "react";
+import { DocumentType, InvoiceDocument } from "@/types";
 import { generateWhatsAppMessage, openWhatsAppShare } from "@/lib/export-utils";
 import { X, Send, Copy, Check, MessageSquare } from "lucide-react";
 
@@ -17,13 +17,18 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
   document: doc,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [shareMode, setShareMode] = useState<"set" | DocumentType>("set");
   const [customPhone, setCustomPhone] = useState(
     doc.client.phone || doc.client.whatsapp || ""
   );
 
+  useEffect(() => {
+    setCustomPhone(doc.client.phone || doc.client.whatsapp || "");
+  }, [doc.client.phone, doc.client.whatsapp, isOpen]);
+
   if (!isOpen) return null;
 
-  const message = generateWhatsAppMessage(doc);
+  const message = generateWhatsAppMessage(doc, shareMode);
 
   const handleCopy = async () => {
     try {
@@ -34,7 +39,7 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
   };
 
   const handleSend = () => {
-    openWhatsAppShare(doc, customPhone);
+    openWhatsAppShare(doc, customPhone, shareMode);
     onClose();
   };
 
@@ -46,7 +51,7 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
           <div className="flex items-center space-x-2">
             <MessageSquare className="w-5 h-5 text-emerald-600" />
             <h2 className="text-lg font-bold text-slate-900">
-              Share Quotation on WhatsApp
+              Share via WhatsApp (Serial #{doc.serialNumber})
             </h2>
           </div>
           <button
@@ -59,6 +64,34 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 
         {/* Body */}
         <div className="p-6 space-y-4 text-xs">
+          {/* Format Mode Selector */}
+          <div>
+            <label className="block text-slate-700 font-bold mb-1.5">
+              Select Document Summary to Share:
+            </label>
+            <div className="grid grid-cols-4 gap-1.5 bg-slate-100 p-1 rounded-xl font-bold">
+              {[
+                { id: "set", label: "Complete Set" },
+                { id: "quotation", label: "Quotation" },
+                { id: "invoice", label: "Tax Invoice" },
+                { id: "dc", label: "DC Challan" },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setShareMode(m.id as any)}
+                  className={`py-1.5 px-2 rounded-lg transition text-center ${
+                    shareMode === m.id
+                      ? "bg-emerald-600 text-white shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div>
             <label className="block text-slate-700 font-bold mb-1">
               Recipient WhatsApp Number
@@ -82,11 +115,15 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
                 onClick={handleCopy}
                 className="text-emerald-700 hover:text-emerald-800 font-bold flex items-center space-x-1"
               >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
                 <span>{copied ? "Copied!" : "Copy Text"}</span>
               </button>
             </div>
-            <pre className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 font-mono text-xs max-h-56 overflow-y-auto whitespace-pre-wrap leading-relaxed">
+            <pre className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 font-mono text-xs max-h-52 overflow-y-auto whitespace-pre-wrap leading-relaxed">
               {message}
             </pre>
           </div>

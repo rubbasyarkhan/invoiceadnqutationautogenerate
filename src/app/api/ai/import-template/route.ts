@@ -128,8 +128,8 @@ Extract and determine:
       whatsapp: extractedData.company?.whatsapp || extractedData.company?.phone || "",
       address: extractedData.company?.address || "",
       city: extractedData.company?.city || "Pakistan",
-      ntnNumber: extractedData.company?.ntnNumber || undefined,
-      strnNumber: extractedData.company?.strnNumber || undefined,
+      ntnNumber: extractedData.company?.ntnNumber || "",
+      strnNumber: extractedData.company?.strnNumber || "",
       signatoryTitle: extractedData.company?.signatoryTitle || "Authorized Signatory",
       defaultNotes: extractedData.company?.defaultNotes || "Thank you for considering our proposal.",
       defaultTerms: extractedData.company?.defaultTerms || [
@@ -144,10 +144,14 @@ Extract and determine:
     const finalTemplate: TemplateTheme = {
       id: templateId,
       name: extractedData.template?.name || `${finalCompany.name} Custom Template`,
-      description: `Imported from ${fileName || "Word document"} with custom company layout and terminology.`,
+      description: `Imported from ${fileName || "Word document"} — generates aligned Quotation, Invoice & DC Challan.`,
       companyId: finalCompany.id,
       isCustomImported: true,
-      layout: (extractedData.template?.layout as any) || "engineering-corporate",
+      layout:
+        extractedData.template?.layout &&
+        extractedData.template.layout !== "custom-imported"
+          ? (extractedData.template.layout as any)
+          : "engineering-corporate",
       primaryColor: extractedData.template?.primaryColor || "#0f766e",
       secondaryColor: "#0f172a",
       accentColor: "#f59e0b",
@@ -162,8 +166,9 @@ Extract and determine:
       showBankDetails: extractedData.template?.showBankDetails ?? Boolean(finalCompany.bankDetails),
       showSignatureStamp: extractedData.template?.showSignatureStamp ?? true,
       showTerms: extractedData.template?.showTerms ?? true,
+      customHeaderHtml: htmlContent ? htmlContent.substring(0, 3000) : "",
       importedMetadata: {
-        sourceFileName: fileName,
+        sourceFileName: fileName || "document.docx",
         detectedColumns: (extractedData.template as any)?.detectedColumns || [
           "Sr#",
           "Description",
@@ -181,6 +186,10 @@ Extract and determine:
       success: true,
       template: finalTemplate,
       company: finalCompany,
+      data: {
+        template: finalTemplate,
+        company: finalCompany,
+      },
     });
   } catch (error: any) {
     console.error("Template import error:", error);

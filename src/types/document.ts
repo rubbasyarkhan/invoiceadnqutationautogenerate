@@ -1,11 +1,13 @@
 import { CompanyProfile } from "./company";
 
-export type DocumentType = "quotation" | "invoice";
-export type DocumentStatus = "draft" | "sent" | "accepted" | "rejected" | "paid" | "converted";
+export type DocumentType = "quotation" | "invoice" | "dc";
+export type PreviewMode = "set" | "quotation" | "invoice" | "dc";
+export type DocumentStatus = "draft" | "sent" | "accepted" | "rejected" | "paid" | "delivered" | "converted";
 
 export interface LineItem {
   id: string;
-  itemCode?: string;
+  serialNo?: number; // Aligned 1-based serial number (1, 2, 3...) across Quotation, Invoice & DC
+  itemCode?: string; // Aligned Part Code / Hardware Serial No. across Quotation, Invoice & DC
   description: string;
   specification?: string; // For engineering, hardware, model specifications
   quantity: number;
@@ -14,6 +16,7 @@ export interface LineItem {
   discountPercent?: number;
   taxPercent?: number;
   total: number;
+  remarks?: string; // Optional delivery remarks / condition for DC Challan
 }
 
 export interface TaxItem {
@@ -37,50 +40,74 @@ export interface ClientDetails {
   strnNumber?: string; // Optional
 }
 
+export interface DeliveryDetails {
+  deliveryDate?: string; // Defaults to issueDate
+  dispatchThrough?: string; // e.g., "Company Vehicle", "Courier", "By Hand"
+  vehicleNo?: string; // e.g., "LEA-2026"
+  driverName?: string;
+  driverPhone?: string;
+  deliveryAddress?: string; // Defaults to client.address if omitted
+  receivedBy?: string;
+}
+
 export interface CurrencyConfig {
   code: string; // "PKR", "USD", "EUR", "AED", "SAR", "GBP"
-  symbol: string; // "₨", "$", "€", "AED", "SR", "£"
+  symbol: string; // "Rs.", "$", "€", "AED", "SAR", "£"
   position: "prefix" | "suffix";
   useLakhsAndCrores?: boolean; // South Asian formatting
 }
 
 export interface InvoiceDocument {
   id: string;
+  setId: string; // Identifies the unified Quotation + Invoice + DC Challan set
   type: DocumentType;
-  docNumber: string; // e.g., "QT-2026-001" or "INV-2026-001"
-  referenceNo?: string; // e.g. "PO-8819" or "Inquiry-Ref"
+
+  // Master aligned serial number & derived aligned numbers for the 3-document set
+  serialNumber: string; // e.g., "2026-0001"
+  quotationNo: string; // e.g., "QT-2026-0001"
+  invoiceNo: string; // e.g., "INV-2026-0001"
+  dcNo: string; // e.g., "DC-2026-0001"
+
+  docNumber: string; // Active document number matching `type`
+  referenceNo?: string; // e.g., "PO-8819" or "RFQ-104"
+  poNumber?: string; // Purchase Order number (shared across Invoice & DC)
   issueDate: string; // YYYY-MM-DD
-  validUntil?: string; // Valid until date for quotation, or Due Date for invoice
-  
+  validUntil?: string; // Valid until date for Quotation
+  dueDate?: string; // Due date for Invoice
+
   company: CompanyProfile;
   client: ClientDetails;
-  
+  deliveryDetails?: DeliveryDetails;
+
   items: LineItem[];
-  
+  totalQuantity?: number;
+
   // Calculations
   subtotal: number;
   overallDiscountType?: "percent" | "fixed";
   overallDiscountValue?: number;
   overallDiscountAmount?: number;
-  
+
   taxes: TaxItem[];
   taxTotal: number;
   shippingFee?: number;
-  
+
   grandTotal: number;
   amountInWords: string;
-  
+
   currency: CurrencyConfig;
-  
+
   notes?: string;
   termsAndConditions?: string[];
-  
+  dcNotes?: string;
+
   // Customization & Presentation
   templateId: string;
   themeColor?: string;
   fontFamily?: string;
-  
+
   status: DocumentStatus;
+  isCompleteSet?: boolean;
   createdAt: number;
   updatedAt: number;
 }

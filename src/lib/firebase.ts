@@ -179,6 +179,13 @@ export function subscribeToUserDocuments(
 }
 
 /**
+ * Deeply removes `undefined` fields so Firestore `setDoc` never throws Unsupported field value: undefined
+ */
+function cleanFirestoreData<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+/**
  * Save Document to Firestore
  */
 export async function saveDocumentToFirestore(
@@ -187,10 +194,13 @@ export async function saveDocumentToFirestore(
 ): Promise<void> {
   if (!db || !userId) return;
   const docRef = doc(db, `users/${userId}/documents`, document.id);
-  await setDoc(docRef, {
-    ...document,
-    updatedAt: Date.now(),
-  });
+  await setDoc(
+    docRef,
+    cleanFirestoreData({
+      ...document,
+      updatedAt: Date.now(),
+    })
+  );
 }
 
 /**
@@ -214,10 +224,13 @@ export async function saveCompanyToFirestore(
 ): Promise<void> {
   if (!db || !userId) return;
   const compRef = doc(db, `users/${userId}/companies`, company.id);
-  await setDoc(compRef, {
-    ...company,
-    updatedAt: Date.now(),
-  });
+  await setDoc(
+    compRef,
+    cleanFirestoreData({
+      ...company,
+      updatedAt: Date.now(),
+    })
+  );
 }
 
 /**
@@ -229,5 +242,5 @@ export async function saveTemplateToFirestore(
 ): Promise<void> {
   if (!db || !userId) return;
   const tplRef = doc(db, `users/${userId}/templates`, template.id);
-  await setDoc(tplRef, template);
+  await setDoc(tplRef, cleanFirestoreData(template));
 }

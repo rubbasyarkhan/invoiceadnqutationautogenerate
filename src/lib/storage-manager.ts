@@ -174,10 +174,12 @@ export async function saveCustomTemplate(template: TemplateTheme): Promise<Templ
 }
 
 /**
- * Load Saved Invoices / Quotations
+ * Load Saved Complete Sets (Quotations + Invoices + DC Challans)
  */
 export async function getSavedDocuments(): Promise<InvoiceDocument[]> {
   if (typeof window === "undefined") return [];
+
+  const { recalculateDocument } = await import("./math-engine");
 
   const raw = localStorage.getItem(STORAGE_KEYS.DOCUMENTS);
   let docs: InvoiceDocument[] = [];
@@ -202,23 +204,33 @@ export async function getSavedDocuments(): Promise<InvoiceDocument[]> {
     }
   }
 
-  return docs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return docs
+    .map((d) => recalculateDocument(d))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
 /**
- * Save Invoice / Quotation Document to Cloud & Local
+ * Save Complete Document Set (Quotation + Invoice + DC Challan) to Cloud & Local
  */
 export async function saveDocument(docData: InvoiceDocument): Promise<InvoiceDocument[]> {
+  const { recalculateDocument } = await import("./math-engine");
+  const normalized = recalculateDocument({
+    ...docData,
+    isCompleteSet: true,
+    updatedAt: Date.now(),
+  });
+
   const docs = await getSavedDocuments();
-  const index = docs.findIndex((d) => d.id === docData.id);
-  const updatedDoc = { ...docData, updatedAt: Date.now() };
+  const index = docs.findIndex(
+    (d) => d.id === normalized.id || (d.setId && d.setId === normalized.setId)
+  );
 
   let updatedList: InvoiceDocument[];
   if (index >= 0) {
     updatedList = [...docs];
-    updatedList[index] = updatedDoc;
+    updatedList[index] = normalized;
   } else {
-    updatedList = [updatedDoc, ...docs];
+    updatedList = [normalized, ...docs];
   }
 
   localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(updatedList));
@@ -226,7 +238,7 @@ export async function saveDocument(docData: InvoiceDocument): Promise<InvoiceDoc
   const user = getCurrentUser() || (await ensureAuthenticatedUser());
   if (user && db) {
     try {
-      await saveDocumentToFirestore(user.uid, updatedDoc);
+      await saveDocumentToFirestore(user.uid, normalized);
     } catch (err) {
       console.error("Firestore document save error:", err);
     }

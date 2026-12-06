@@ -1,4 +1,4 @@
-import { CurrencyConfig, InvoiceDocument, LineItem, TaxItem } from "@/types";
+import { CurrencyConfig, DocumentType, InvoiceDocument, LineItem, TaxItem } from "@/types";
 import { DEFAULT_SAMPLE_COMPANIES } from "@/types/company";
 import { convertAmountToWords } from "./number-to-words";
 
@@ -12,6 +12,56 @@ export const DEFAULT_CURRENCIES: Record<string, CurrencyConfig> = {
 };
 
 /**
+ * Extracts clean aligned serial core from any serial or document number string.
+ * e.g. "QT-2026-0001" -> "2026-0001", "INV-105" -> "105", "DC-2026-0005" -> "2026-0005"
+ */
+export function extractSerialCore(raw?: string): string {
+  if (!raw || !raw.trim()) {
+    const year = new Date().getFullYear();
+    return `${year}-0001`;
+  }
+  const cleaned = raw.trim().replace(/^(?:QT|QUO|INV|DC|CH|SET)[-\s#/]+/i, "").trim();
+  return cleaned || `${new Date().getFullYear()}-0001`;
+}
+
+/**
+ * Generates aligned document numbers for Quotation, Invoice, and Delivery Challan (DC)
+ * from a single shared serial number.
+ */
+export function buildAlignedNumbers(serialInput?: string) {
+  const serialNumber = extractSerialCore(serialInput);
+  return {
+    serialNumber,
+    quotationNo: `QT-${serialNumber}`,
+    invoiceNo: `INV-${serialNumber}`,
+    dcNo: `DC-${serialNumber}`,
+  };
+}
+
+/**
+ * Formats next sequential serial number based on existing saved documents/sets
+ */
+export function generateNextSerialNumber(existingDocs: InvoiceDocument[] = []): string {
+  const year = new Date().getFullYear();
+  let maxSeq = 0;
+
+  for (const d of existingDocs) {
+    const core = extractSerialCore(d.serialNumber || d.docNumber);
+    // Match trailing number in e.g. "2026-0004" or "0004"
+    const match = core.match(/(\d+)$/);
+    if (match) {
+      const val = parseInt(match[1], 10);
+      if (!isNaN(val) && val < 999999 && val > maxSeq) {
+        maxSeq = val;
+      }
+    }
+  }
+
+  const nextSeq = maxSeq + 1;
+  return `${year}-${nextSeq.toString().padStart(4, "0")}`;
+}
+
+/**
  * Formats a number according to the Pakistani / Indian numbering system (Lakhs & Crores: 12,34,567.89)
  */
 export function formatLakhsAndCrores(num: number): string {
@@ -19,19 +69,15 @@ export function formatLakhsAndCrores(num: number): string {
   const isNegative = num < 0;
   const abs = Math.abs(num);
   const parts = abs.toFixed(2).split(".");
-  let integerPart = parts[0];
+  const integerPart = parts[0];
   const decimalPart = parts[1];
 
-  // If length is 3 or less, standard formatting
   if (integerPart.length <= 3) {
     return (isNegative ? "-" : "") + integerPart + "." + decimalPart;
   }
 
-  // Last 3 digits
   const lastThree = integerPart.substring(integerPart.length - 3);
   const otherNumbers = integerPart.substring(0, integerPart.length - 3);
-
-  // Remaining digits separated by commas in pairs of 2
   const formattedOther = otherNumbers.replace(/\B(?=(\d{2})+(?!\d))/g, ",");
 
   return (isNegative ? "-" : "") + formattedOther + "," + lastThree + "." + decimalPart;
@@ -68,45 +114,50 @@ export function formatCurrency(
 }
 
 /**
- * Calculates a single line item's total
+ * Calculates a single line item's total with aligned serial index
  */
-export function calculateLineItem(item: Partial<LineItem>): LineItem {
-  const quantity = Number(item.quantity) || 0;
-  const unitPrice = Number(item.unitPrice) || 0;
-  const discountPercent = Number(item.discountPercent) || 0;
+export function calculateLineItem(item: Partial<LineItem>, index: number = 0): LineItem {
+  const quantity = Number(item.quantity) >= 0 ? Number(item.quantity) : 0;
+  const unitPrice = Number(item.unitPrice) >= 0 ? Number(item.unitPrice) : 0;
+  const discountPercent = Math.min(100, Math.max(0, Number(item.discountPercent) || 0));
 
   const baseAmount = quantity * unitPrice;
   const discountAmount = (baseAmount * discountPercent) / 100;
   const total = Math.max(0, baseAmount - discountAmount);
 
   return {
-    id: item.id || "item_row",
-    itemCode: item.itemCode || "",
-    description: item.description || "",
-    specification: item.specification || "",
+    id: item.id || `item_${index + 1}`,
+    serialNo: index + 1,
+    itemCode: item.itemCode ?? `SN-${(index + 1).toString().padStart(3, "0")}`,
+    description: item.description ?? "",
+    specification: item.specification ?? "",
     quantity,
     unit: item.unit || "pcs",
     unitPrice,
     discountPercent,
     taxPercent: Number(item.taxPercent) || 0,
     total: Math.round(total * 100) / 100,
+    remarks: item.remarks ?? "In Good Order",
   };
 }
 
 /**
- * Recalculates document totals deterministically
+ * Recalculates document set totals & synchronizes aligned serial numbers across Quotation, Invoice & DC
  */
 export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocument {
-  const items = (doc.items || []).map(calculateLineItem);
+  const items = (doc.items || []).map((it, idx) => calculateLineItem(it, idx));
   const subtotal = items.reduce((sum, item) => sum + item.total, 0);
+  const totalQuantity = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
   // Overall Discount
+  const overallDiscountType = doc.overallDiscountType || "percent";
+  const overallDiscountValue = Math.max(0, Number(doc.overallDiscountValue) || 0);
   let overallDiscountAmount = 0;
-  if (doc.overallDiscountValue && doc.overallDiscountValue > 0) {
-    if (doc.overallDiscountType === "fixed") {
-      overallDiscountAmount = doc.overallDiscountValue;
+  if (overallDiscountValue > 0) {
+    if (overallDiscountType === "fixed") {
+      overallDiscountAmount = Math.min(subtotal, overallDiscountValue);
     } else {
-      overallDiscountAmount = (subtotal * doc.overallDiscountValue) / 100;
+      overallDiscountAmount = (subtotal * Math.min(100, overallDiscountValue)) / 100;
     }
   }
 
@@ -114,45 +165,88 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
 
   // Taxes
   const taxes: TaxItem[] = (doc.taxes || []).map((tax, idx) => {
-    const taxAmount = (discountedSubtotal * (Number(tax.rate) || 0)) / 100;
+    const rate = Math.max(0, Number(tax.rate) || 0);
+    const taxAmount = (discountedSubtotal * rate) / 100;
     return {
       id: tax.id || `tax_${idx}`,
-      name: tax.name || "Sales Tax (GST)",
-      rate: Number(tax.rate) || 0,
+      name: tax.name ?? "Sales Tax (GST)",
+      rate,
       amount: Math.round(taxAmount * 100) / 100,
     };
   });
 
   const totalTaxes = taxes.reduce((sum, tax) => sum + tax.amount, 0);
-  const shippingFee = Number(doc.shippingFee) || 0;
+  const shippingFee = Math.max(0, Number(doc.shippingFee) || 0);
   const grandTotal = Math.round((discountedSubtotal + totalTaxes + shippingFee) * 100) / 100;
 
   const activeCurrency = doc.currency || DEFAULT_CURRENCIES.PKR;
   const amountInWords = convertAmountToWords(grandTotal, activeCurrency.code);
 
+  const activeType: DocumentType = doc.type || "quotation";
+
+  // Synchronize serialNumber across Quotation, Invoice, and DC Challan
+  const rawSerialSource = doc.serialNumber || doc.docNumber || `${new Date().getFullYear()}-0001`;
+  const aligned = buildAlignedNumbers(rawSerialSource);
+
+  const activeDocNumber =
+    activeType === "invoice"
+      ? aligned.invoiceNo
+      : activeType === "dc"
+      ? aligned.dcNo
+      : aligned.quotationNo;
+
+  const todayIso = new Date().toISOString().split("T")[0];
+  const defaultValidIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .split("T")[0];
+
+  const issueDate = doc.issueDate || todayIso;
+  const validUntil = doc.validUntil ?? defaultValidIso;
+  const dueDate = doc.dueDate ?? validUntil;
+
+  const company = doc.company || DEFAULT_SAMPLE_COMPANIES[0];
+  const client = doc.client || {
+    name: "Millat Engineering Works",
+    companyName: "Millat Engineering Works",
+    contactPerson: "Mr. Tariq Mehmood",
+    email: "procurement@millateng.com",
+    phone: "+92 321 4455667",
+    address: "Plot 88, Sundar Industrial Estate, Raiwind Road, Lahore",
+    city: "Lahore",
+    country: "Pakistan",
+    ntnNumber: "3298412-1",
+  };
+
   return {
-    id: doc.id || "doc_sample_1001",
-    type: doc.type || "quotation",
-    docNumber: doc.docNumber || "QT-2026-1001",
-    referenceNo: doc.referenceNo || "",
-    issueDate: doc.issueDate || "2026-08-30",
-    validUntil: doc.validUntil || "2026-09-14",
-    company: doc.company || DEFAULT_SAMPLE_COMPANIES[0],
-    client: doc.client || {
-      name: "Millat Engineering Works",
-      companyName: "Millat Engineering Works",
-      contactPerson: "Mr. Tariq Mehmood",
-      email: "procurement@millateng.com",
-      phone: "+92 321 4455667",
-      address: "Plot 88, Sundar Industrial Estate, Raiwind Road, Lahore",
-      city: "Lahore",
-      country: "Pakistan",
-      ntnNumber: "3298412-1",
+    id: doc.id || `set_${aligned.serialNumber}`,
+    setId: doc.setId || doc.id || `set_${aligned.serialNumber}`,
+    type: activeType,
+    serialNumber: aligned.serialNumber,
+    quotationNo: aligned.quotationNo,
+    invoiceNo: aligned.invoiceNo,
+    dcNo: aligned.dcNo,
+    docNumber: activeDocNumber,
+    referenceNo: doc.referenceNo ?? "",
+    poNumber: doc.poNumber ?? doc.referenceNo ?? "",
+    issueDate,
+    validUntil,
+    dueDate,
+    company,
+    client,
+    deliveryDetails: {
+      deliveryDate: doc.deliveryDetails?.deliveryDate ?? issueDate,
+      dispatchThrough: doc.deliveryDetails?.dispatchThrough ?? "Company Transport / By Hand",
+      vehicleNo: doc.deliveryDetails?.vehicleNo ?? "",
+      driverName: doc.deliveryDetails?.driverName ?? "",
+      driverPhone: doc.deliveryDetails?.driverPhone ?? "",
+      deliveryAddress: doc.deliveryDetails?.deliveryAddress ?? "",
+      receivedBy: doc.deliveryDetails?.receivedBy ?? "",
     },
     items,
+    totalQuantity: Math.round(totalQuantity * 100) / 100,
     subtotal: Math.round(subtotal * 100) / 100,
-    overallDiscountType: doc.overallDiscountType || "percent",
-    overallDiscountValue: doc.overallDiscountValue || 0,
+    overallDiscountType,
+    overallDiscountValue,
     overallDiscountAmount: Math.round(overallDiscountAmount * 100) / 100,
     taxes,
     taxTotal: Math.round(totalTaxes * 100) / 100,
@@ -162,28 +256,82 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
     currency: activeCurrency,
     templateId: doc.templateId || "engineering-corporate",
     themeColor: doc.themeColor || "#0f766e",
-    notes: doc.notes || "Rates are based on standard specifications. Goods once sold cannot be returned without prior written approval.",
-    termsAndConditions: doc.termsAndConditions || [
+    fontFamily: doc.fontFamily || "inter",
+    notes:
+      doc.notes ??
+      "Rates are based on standard specifications. Goods once sold cannot be returned without prior written approval.",
+    dcNotes:
+      doc.dcNotes ??
+      "Please receive the above-mentioned goods/materials in good order and condition and return signed copy.",
+    termsAndConditions: doc.termsAndConditions ?? [
       "Validity: 15 days from issuance date.",
       "Payment: 50% advance along with Purchase Order, 50% on delivery.",
-      "Delivery: Within 2 to 3 weeks after confirmation.",
-      "Warranty: 12 months comprehensive warranty against manufacturing defects."
+      "Delivery: Within 2 to 3 weeks after order confirmation.",
+      "Warranty: 12 months comprehensive warranty against manufacturing defects.",
     ],
     status: doc.status || "draft",
-    createdAt: doc.createdAt || 1725000000000,
-    updatedAt: doc.updatedAt || 1725000000000,
+    isCompleteSet: true,
+    createdAt: doc.createdAt || Date.now(),
+    updatedAt: doc.updatedAt || Date.now(),
   };
 }
 
 /**
- * Factory for initial sample quotation
+ * Derives a specific document view (Quotation, Tax Invoice, or Delivery Challan)
+ * from the unified master document set while keeping all data & serials 100% aligned.
  */
-export function createInitialSampleQuotation(): InvoiceDocument {
+export function deriveDocumentForType(
+  masterDoc: InvoiceDocument,
+  targetType: DocumentType
+): InvoiceDocument {
+  const aligned = buildAlignedNumbers(masterDoc.serialNumber || masterDoc.docNumber);
+  const docNumber =
+    targetType === "invoice"
+      ? aligned.invoiceNo
+      : targetType === "dc"
+      ? aligned.dcNo
+      : aligned.quotationNo;
+
+  return {
+    ...masterDoc,
+    type: targetType,
+    serialNumber: aligned.serialNumber,
+    quotationNo: aligned.quotationNo,
+    invoiceNo: aligned.invoiceNo,
+    dcNo: aligned.dcNo,
+    docNumber,
+  };
+}
+
+/**
+ * Generates the complete 3-in-1 aligned set (Quotation + Invoice + Delivery Challan) in one go
+ */
+export function getCompleteDocumentSet(masterDoc: InvoiceDocument): {
+  quotation: InvoiceDocument;
+  invoice: InvoiceDocument;
+  dc: InvoiceDocument;
+} {
+  const normalized = recalculateDocument(masterDoc);
+  return {
+    quotation: deriveDocumentForType(normalized, "quotation"),
+    invoice: deriveDocumentForType(normalized, "invoice"),
+    dc: deriveDocumentForType(normalized, "dc"),
+  };
+}
+
+/**
+ * Factory for initial sample document set (Quotation + Invoice + DC Challan)
+ */
+export function createInitialSampleQuotation(serialNumber?: string): InvoiceDocument {
   const company = DEFAULT_SAMPLE_COMPANIES[0];
+  const year = new Date().getFullYear();
+  const serial = serialNumber || `${year}-0001`;
+
   const initialItems: LineItem[] = [
     {
       id: "item_1",
-      itemCode: "MTR-5HP-01",
+      serialNo: 1,
+      itemCode: "MTR-5HP-001",
       description: "5HP Heavy Duty 3-Phase Industrial Induction Motor",
       specification: "1440 RPM, 400V 50Hz, Cast Iron Frame, Class F Insulation, IP55 Enclosure",
       quantity: 2,
@@ -191,10 +339,12 @@ export function createInitialSampleQuotation(): InvoiceDocument {
       unitPrice: 50000,
       discountPercent: 0,
       total: 100000,
+      remarks: "Tested & Packed",
     },
     {
       id: "item_2",
-      itemCode: "VLV-SOL-02",
+      serialNo: 2,
+      itemCode: "VLV-SOL-002",
       description: "High Pressure Solenoid Valve Assembly 2-Inch",
       specification: "Stainless Steel 316 Body, 24V DC Coils, Operating Pressure up to 40 Bar",
       quantity: 4,
@@ -202,11 +352,17 @@ export function createInitialSampleQuotation(): InvoiceDocument {
       unitPrice: 15000,
       discountPercent: 5,
       total: 57000,
+      remarks: "Complete with Coils",
     },
   ];
 
   return recalculateDocument({
+    id: `set_${serial}`,
+    setId: `set_${serial}`,
+    serialNumber: serial,
     type: "quotation",
+    referenceNo: "PO-2026-104",
+    poNumber: "PO-2026-104",
     company,
     items: initialItems,
     taxes: [{ id: "tax_1", name: "Sales Tax (GST)", rate: 18, amount: 0 }],

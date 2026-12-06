@@ -68,10 +68,13 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
         throw new Error(resData.error || "Failed to analyze document with AI");
       }
 
-      const { template, company } = resData.data;
+      const payload = resData.data || resData;
+      if (!payload?.template || !payload?.company) {
+        throw new Error("Invalid template extraction response from server.");
+      }
       setExtractedResult({
-        template,
-        company,
+        template: payload.template,
+        company: payload.company,
       });
     } catch (err: any) {
       console.error("Template import error:", err);

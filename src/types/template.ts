@@ -46,9 +46,10 @@ export const BUILTIN_TEMPLATES: TemplateTheme[] = [
   {
     id: "engineering-corporate",
     name: "Engineering Corporate",
-    description: "Tailored for engineering, manufacturing, and industrial quotation with technical specifications column and clean bold headers.",
+    description:
+      "Pre-built for engineering, manufacturing & industrial sets (Quotation + Tax Invoice + DC Challan) with technical specs & serial codes.",
     layout: "engineering-corporate",
-    primaryColor: "#0f766e", // Teal 700 / Engineering Blue-Green
+    primaryColor: "#0f766e", // Teal 700
     secondaryColor: "#0f172a",
     accentColor: "#f59e0b",
     fontFamily: "inter",
@@ -61,36 +62,38 @@ export const BUILTIN_TEMPLATES: TemplateTheme[] = [
     showAmountInWords: true,
     showBankDetails: true,
     showSignatureStamp: true,
-    showTerms: true
+    showTerms: true,
   },
   {
     id: "modern-minimal",
     name: "Modern Minimalist",
-    description: "Sleek, high-contrast, modern typography and clean dividers for tech, consulting, and modern agencies.",
+    description:
+      "Clean, high-contrast executive layout for aligned Quotations, Tax Invoices & Delivery Challans.",
     layout: "modern-minimal",
-    primaryColor: "#4f46e5", // Indigo 600
-    secondaryColor: "#1e1b4b",
-    accentColor: "#06b6d4",
+    primaryColor: "#1d4ed8", // Royal Blue 700
+    secondaryColor: "#0f172a",
+    accentColor: "#0284c7",
     fontFamily: "outfit",
     showLogo: true,
-    showItemCode: false,
-    showSpecifications: false,
+    showItemCode: true,
+    showSpecifications: true,
     showUnit: true,
     showLineDiscount: true,
     showLineTax: false,
     showAmountInWords: true,
     showBankDetails: true,
     showSignatureStamp: true,
-    showTerms: true
+    showTerms: true,
   },
   {
     id: "classic-bordered",
     name: "Classic Formal",
-    description: "Traditional formal business invoice layout with framed borders, distinct stamp section, and formal signoff.",
+    description:
+      "Traditional framed business Quotation, Tax Invoice & Official Delivery Challan (DC) with dual sign-off blocks.",
     layout: "classic-bordered",
     primaryColor: "#1e293b", // Slate 800
     secondaryColor: "#334155",
-    accentColor: "#2563eb",
+    accentColor: "#0f766e",
     fontFamily: "serif",
     showLogo: true,
     showItemCode: true,
@@ -101,26 +104,27 @@ export const BUILTIN_TEMPLATES: TemplateTheme[] = [
     showAmountInWords: true,
     showBankDetails: true,
     showSignatureStamp: true,
-    showTerms: true
+    showTerms: true,
   },
   {
     id: "compact-table",
     name: "Compact Industrial",
-    description: "High density tabular layout for long lists of parts, materials, and hardware items.",
+    description:
+      "High-density tabular template for multi-part orders across aligned Quotation, Invoice & DC Challan.",
     layout: "compact-table",
     primaryColor: "#0369a1", // Sky 700
     secondaryColor: "#0f172a",
-    accentColor: "#10b981",
+    accentColor: "#059669",
     fontFamily: "mono",
     showLogo: true,
     showItemCode: true,
-    showSpecifications: false,
+    showSpecifications: true,
     showUnit: true,
     showLineDiscount: true,
     showLineTax: true,
     showAmountInWords: true,
     showBankDetails: true,
     showSignatureStamp: true,
-    showTerms: true
-  }
+    showTerms: true,
+  },
 ];

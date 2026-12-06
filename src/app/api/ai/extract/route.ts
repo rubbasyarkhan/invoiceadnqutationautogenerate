@@ -63,11 +63,22 @@ Return only valid JSON adhering to the specified schema.
     const responseSchema = {
       type: "object",
       properties: {
-        type: { type: "string", enum: ["quotation", "invoice"] },
+        type: { type: "string", enum: ["quotation", "invoice", "dc"] },
+        serialNumber: { type: "string" },
         docNumber: { type: "string" },
         referenceNo: { type: "string" },
         issueDate: { type: "string" },
         validUntil: { type: "string" },
+        deliveryDetails: {
+          type: "object",
+          properties: {
+            deliveryDate: { type: "string" },
+            dispatchThrough: { type: "string" },
+            vehicleNo: { type: "string" },
+            driverName: { type: "string" },
+            deliveryAddress: { type: "string" },
+          },
+        },
         currency: {
           type: "object",
           properties: {
@@ -219,22 +230,24 @@ ${promptText}
 function fallbackConversationalExtraction(prompt: string, companyContext: any, currentDoc: any) {
   const lower = prompt.toLowerCase();
 
-  // Clone existing state if available
+  // Clone existing state if available (preserve aligned serialNumber instead of random)
   const result: any = {
     type: currentDoc?.type || "quotation",
-    docNumber: currentDoc?.docNumber || `QT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+    serialNumber: currentDoc?.serialNumber || `${new Date().getFullYear()}-0001`,
+    docNumber: currentDoc?.docNumber || `QT-${currentDoc?.serialNumber || `${new Date().getFullYear()}-0001`}`,
     referenceNo: currentDoc?.referenceNo || "",
     issueDate: currentDoc?.issueDate || new Date().toISOString().split("T")[0],
     validUntil: currentDoc?.validUntil || new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
     currency: currentDoc?.currency || DEFAULT_CURRENCIES.PKR,
     company: { ...(currentDoc?.company || companyContext || {}) },
     client: { ...(currentDoc?.client || { name: "Millat Engineering Works", companyName: "Millat Engineering Works" }) },
+    deliveryDetails: { ...(currentDoc?.deliveryDetails || {}) },
     items: currentDoc?.items ? currentDoc.items.map((it: any) => ({ ...it })) : [],
     taxes: currentDoc?.taxes ? currentDoc.taxes.map((t: any) => ({ ...t })) : [{ name: "Sales Tax (GST)", rate: 18 }],
     overallDiscountType: currentDoc?.overallDiscountType || "percent",
     overallDiscountValue: currentDoc?.overallDiscountValue || 0,
     shippingFee: currentDoc?.shippingFee || 0,
-    notes: currentDoc?.notes || "Rates are based on standard specifications.",
+    notes: currentDoc?.notes ?? "Rates are based on standard specifications.",
     termsAndConditions: currentDoc?.termsAndConditions ? [...currentDoc.termsAndConditions] : ["Validity: 15 days from issuance date."],
   };
 
@@ -254,6 +267,22 @@ function fallbackConversationalExtraction(prompt: string, companyContext: any, c
     return parseFloat(clean.replace(/[^0-9.]/g, "")) || 0;
   }
 
+  // --- 0. SERIAL NUMBER & DELIVERY DETAILS DETECTION ---
+  const serialMatch = prompt.match(/serial\s*(?:number|no|#)?\s*(?:to|as|is|:)?\s*([A-Za-z0-9-]+)/i);
+  if (serialMatch) {
+    result.serialNumber = serialMatch[1].trim();
+  }
+
+  const vehicleMatch = prompt.match(/vehicle\s*(?:number|no|#)?\s*(?:to|as|is|:)?\s*([A-Za-z0-9-\s]+?)(?:,|\.|\s+and|$)/i);
+  if (vehicleMatch) {
+    result.deliveryDetails.vehicleNo = vehicleMatch[1].trim();
+  }
+
+  const driverMatch = prompt.match(/driver\s*(?:name)?\s*(?:to|as|is|:)?\s*([A-Za-z\s]+?)(?:,|\.|\s+and|$)/i);
+  if (driverMatch) {
+    result.deliveryDetails.driverName = driverMatch[1].trim();
+  }
+
   // --- 1. CURRENCY DETECTION ---
   if (lower.includes("dollar") || lower.includes("usd") || lower.includes("$")) {
     result.currency = DEFAULT_CURRENCIES.USD;
@@ -269,15 +298,40 @@ function fallbackConversationalExtraction(prompt: string, companyContext: any, c
     result.currency = DEFAULT_CURRENCIES.GBP;
   }
 
+  // Tax & discount updates apply in BOTH creation and modification modes!
+  if (lower.includes("remove tax") || lower.includes("no tax") || lower.includes("delete tax") || lower.includes("0% tax")) {
+    result.taxes = [];
+  } else {
+    const taxMatch = prompt.match(/(\d+(?:\.\d+)?)\s*%\s*(?:sales\s*)?(?:tax|gst)|(?:tax|gst)\s*(?:to|as|rate)?\s*(\d+(?:\.\d+)?)\s*%/i);
+    if (taxMatch) {
+      result.taxes = [{ name: "Sales Tax (GST)", rate: parseFloat(taxMatch[1] || taxMatch[2]) }];
+    }
+  }
+
+  if (lower.includes("remove discount") || lower.includes("no discount") || lower.includes("0% discount")) {
+    result.overallDiscountValue = 0;
+  } else {
+    const discMatch = prompt.match(/(\d+(?:\.\d+)?)\s*%\s*discount|discount\s*(?:to|as|rate)?\s*(\d+(?:\.\d+)?)\s*%/i);
+    if (discMatch) {
+      result.overallDiscountValue = parseFloat(discMatch[1] || discMatch[2]);
+    }
+  }
+
+  const isCreationIntent =
+    /(?:make|create|generate|prepare)\s+(?:a\s+)?(?:complete\s+set|set|quotation|quote|invoice|bill|dc|delivery\s+challan|challan)/i.test(
+      prompt
+    );
+
   const isModification =
-    lower.includes("change") ||
-    lower.includes("update") ||
-    lower.includes("remove") ||
-    lower.includes("delete") ||
-    lower.includes("set") ||
-    lower.includes("modify") ||
-    lower.includes("make") ||
-    lower.includes("replace");
+    !isCreationIntent &&
+    (lower.includes("change") ||
+      lower.includes("update") ||
+      lower.includes("remove") ||
+      lower.includes("delete") ||
+      lower.includes("set ") ||
+      lower.includes("modify") ||
+      lower.includes("replace") ||
+      lower.startsWith("add "));
 
   if (isModification && currentDoc) {
     // --- 2. COMPANY NAME UPDATE ---
@@ -310,8 +364,7 @@ function fallbackConversationalExtraction(prompt: string, companyContext: any, c
     }
 
     // --- 4. PRICE / AMOUNT UPDATE ---
-    // Handles e.g. "Remove amount from rupees 59 thousand only to 60,000 only", "Change amount to 60,000", "Change price to 50k"
-    const priceChange = prompt.match(/(?:amount|price|rate|cost|total)\s*(?:from\s+[\w\s,.]+?\s+)?(?:to|is|as)\s*(?:rs\.?|₨|\$|pkr)?\s*([0-9,.]+(?:\s*k|\s*thousand|\s*lakh|\s*lac)?)/i);
+    const priceChange = prompt.match(/(?:amount|price|rate|cost|total)\s*(?:of\s+first\s+item\s+|from\s+[\w\s,.]+?\s+)?(?:to|is|as)\s*(?:rs\.?|₨|\$|pkr)?\s*([0-9,.]+(?:\s*k|\s*thousand|\s*lakh|\s*lac)?)/i);
     if (priceChange) {
       const newPrice = parseAmount(priceChange[1]);
       if (newPrice > 0 && result.items.length > 0) {
@@ -342,26 +395,6 @@ function fallbackConversationalExtraction(prompt: string, companyContext: any, c
       }
     }
 
-    // --- 7. TAX / GST UPDATE ---
-    if (lower.includes("remove tax") || lower.includes("no tax") || lower.includes("delete tax") || lower.includes("0% tax")) {
-      result.taxes = [];
-    } else {
-      const taxMatch = prompt.match(/(?:tax|gst)\s*(?:to|as|rate)?\s*(\d+)\s*%/i);
-      if (taxMatch) {
-        result.taxes = [{ name: "Sales Tax (GST)", rate: parseFloat(taxMatch[1]) }];
-      }
-    }
-
-    // --- 8. DISCOUNT UPDATE ---
-    if (lower.includes("remove discount") || lower.includes("no discount") || lower.includes("0% discount")) {
-      result.overallDiscountValue = 0;
-    } else {
-      const discMatch = prompt.match(/(?:discount)\s*(?:to|as|rate)?\s*(\d+)\s*%/i);
-      if (discMatch) {
-        result.overallDiscountValue = parseFloat(discMatch[1]);
-      }
-    }
-
     // --- 9. VALIDITY UPDATE ---
     const validityMatch = prompt.match(/valid(?:ity)?\s*(?:to|as|for)?\s*(\d+)\s*days/i);
     if (validityMatch) {
@@ -378,7 +411,8 @@ function fallbackConversationalExtraction(prompt: string, companyContext: any, c
       if (desc && price > 0) {
         result.items.push({
           id: `item_${Date.now()}`,
-          itemCode: `ITM-${(result.items.length + 1).toString().padStart(3, "0")}`,
+          serialNo: result.items.length + 1,
+          itemCode: `SN-${(result.items.length + 1).toString().padStart(3, "0")}`,
           description: desc,
           specification: "",
           quantity: qty,
@@ -393,12 +427,17 @@ function fallbackConversationalExtraction(prompt: string, companyContext: any, c
     return result;
   }
 
-  // --- BRAND NEW QUOTATION CREATION MODE ---
-  const isInvoice = lower.includes("invoice") || lower.includes("bill");
-  result.type = isInvoice ? "invoice" : "quotation";
+  // --- BRAND NEW COMPLETE SET (QUOTATION + INVOICE + DC) CREATION MODE ---
+  if (lower.includes("challan") || /\bdc\b/.test(lower)) {
+    result.type = "dc";
+  } else if (lower.includes("invoice") || lower.includes("bill")) {
+    result.type = "invoice";
+  } else {
+    result.type = "quotation";
+  }
 
   // Client extraction
-  const clientMatch = prompt.match(/(?:for|to|client|customer)\s+([A-Za-z0-9\s&]+?)(?:,|\.|\s+with|\s+having|\s+add|\s+valid|\s+date|\s+1|\s+2|\s+3|\s+4|\s+5|\s+6|\s+7|\s+8|\s+9|$)/i);
+  const clientMatch = prompt.match(/(?:for|to|client|customer)\s+([A-Za-z0-9\s&]+?)(?::|,|\.|\s+with|\s+having|\s+add|\s+valid|\s+date|\s+\d|$)/i);
   if (clientMatch && clientMatch[1].trim().length > 2) {
     result.client.name = clientMatch[1].trim();
     result.client.companyName = clientMatch[1].trim();
@@ -419,7 +458,8 @@ function fallbackConversationalExtraction(prompt: string, companyContext: any, c
     if (desc.length > 1 && price > 0) {
       newItems.push({
         id: `item_${index}_${Date.now()}`,
-        itemCode: `ITM-${index.toString().padStart(3, "0")}`,
+        serialNo: index,
+        itemCode: `SN-${index.toString().padStart(3, "0")}`,
         description: desc,
         specification: "",
         quantity: qty,

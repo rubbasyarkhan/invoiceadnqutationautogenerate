@@ -13,8 +13,9 @@ const outfit = Outfit({
 });
 
 export const metadata: Metadata = {
-  title: "QuotAI - AI Invoice & Quotation Maker",
-  description: "AI-Powered Voice & Template Invoice & Quotation Generator for Modern Businesses and Pakistani SMEs.",
+  title: "DocSet 3-in-1 — Aligned Quotation, Tax Invoice & DC Challan Generator",
+  description:
+    "Generate aligned Quotations, Tax Invoices, and Delivery Challans (DC) in one go using pre-built commercial templates with synchronized serial numbers.",
 };
 
 export default function RootLayout({
@@ -30,11 +31,10 @@ export default function RootLayout({
     >
       <body
         suppressHydrationWarning
-        className="min-h-full flex flex-col font-sans bg-slate-100 text-slate-900 selection:bg-indigo-600 selection:text-white"
+        className="min-h-full flex flex-col font-sans bg-slate-100 text-slate-900 selection:bg-teal-700 selection:text-white"
       >
         {children}
       </body>
     </html>
   );
 }
-

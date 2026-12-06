@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Sparkles, ArrowRight, Loader2, Wand2, Lightbulb, CheckCircle2 } from "lucide-react";
+import { Sparkles, ArrowRight, Loader2, Wand2, Lightbulb } from "lucide-react";
 import { VoiceRecorder } from "./VoiceRecorder";
 
 interface AIPromptBoxProps {
@@ -12,19 +12,19 @@ interface AIPromptBoxProps {
 
 const EXAMPLE_PROMPTS = [
   {
-    title: "Change Address/Plot",
-    text: "Change plot number from 42 to 43 in address",
+    title: "Generate Complete Set",
+    text: "Make complete set for Millat Engineering: 4 Hydraulic Cylinders at 45,000 each, 2 Solenoid Valves at 28,500 each, 18% sales tax",
   },
   {
-    title: "Change Price",
+    title: "Align Serial #",
+    text: "Set serial number to 2026-0025 and vehicle number to LEA-9980",
+  },
+  {
+    title: "Update Item Price",
     text: "Change amount of first item to 60,000",
   },
   {
-    title: "Millat Quotation",
-    text: "Make quotation for Millat Engineering: 4 Hydraulic Cylinders at 45,000 each, 2 Solenoid Valves at 28,500 each, 18% sales tax",
-  },
-  {
-    title: "Add 18% GST Tax",
+    title: "Add 18% GST & 5% Disc",
     text: "Set sales tax to 18% and give 5% discount",
   },
 ];
@@ -62,7 +62,7 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
   };
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-3">
       {/* Big Voice Dictation Button */}
       <VoiceRecorder
         onTranscript={handleVoiceTranscript}
@@ -70,20 +70,21 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
       />
 
       {/* Clean High-Contrast Prompt Box */}
-      <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100 transition-all">
+      <div className="rounded-2xl bg-white border border-slate-200 p-3.5 shadow-sm focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-100 transition-all">
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center space-x-2">
-            <Wand2 className="w-4 h-4 text-indigo-600" />
+            <Wand2 className="w-4 h-4 text-teal-700" />
             <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
-              Type or Speak Any Change
+              AI Set Builder (Quotation + Invoice + DC)
             </span>
           </div>
-          <span className="text-xs text-slate-500 font-medium">
-            Company: <strong className="text-slate-900">{companyName}</strong>
+          <span className="text-[11px] text-slate-500 font-medium truncate max-w-[160px]">
+            <strong className="text-slate-900">{companyName}</strong>
           </span>
         </div>
 
         <textarea
+          id="ai-prompt-textarea"
           value={promptText}
           onChange={(e) => setPromptText(e.target.value)}
           onKeyDown={(e) => {
@@ -91,32 +92,33 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
               handleSubmit();
             }
           }}
-          placeholder="e.g. 'Change plot number to 43', 'Set price to 60,000', or 'Make quotation for 5 motors at 50,000'..."
+          placeholder="Type or speak once to update Quotation, Tax Invoice & DC Challan together..."
           rows={2}
           disabled={isGenerating}
-          className="w-full bg-slate-50 rounded-xl p-3 text-sm text-slate-900 placeholder-slate-400 resize-none border border-slate-200 focus:outline-none focus:bg-white focus:border-indigo-500 leading-relaxed font-sans"
+          className="w-full bg-slate-50 rounded-xl p-2.5 text-sm text-slate-900 placeholder-slate-400 resize-none border border-slate-200 focus:outline-none focus:bg-white focus:border-teal-600 leading-relaxed font-sans"
         />
 
-        <div className="flex items-center justify-between pt-3 mt-1">
-          <span className="text-xs text-slate-400 hidden sm:inline">
-            Speak into the mic or press Update
+        <div className="flex items-center justify-between pt-2.5 mt-0.5">
+          <span className="text-[11px] text-slate-400 hidden sm:inline">
+            Updates all 3 aligned documents in one go
           </span>
 
           <button
             type="button"
+            id="ai-apply-btn"
             onClick={() => handleSubmit()}
             disabled={!promptText.trim() || isGenerating}
-            className="flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-600/20 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
+            className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs shadow-md transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
           >
             {isGenerating ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Applying Changes...</span>
+                <span>Updating Set...</span>
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4" />
-                <span>Apply & Update Quotation</span>
+                <span>Generate / Update Set</span>
                 <ArrowRight className="w-4 h-4 ml-0.5" />
               </>
             )}
@@ -127,8 +129,8 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
       {/* Quick One-Click Example Buttons */}
       <div className="space-y-1.5">
         <div className="flex items-center space-x-1.5 text-xs text-slate-600 px-1 font-semibold">
-          <Lightbulb className="w-4 h-4 text-amber-500" />
-          <span>Quick 1-Click Commands:</span>
+          <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
+          <span>Quick 1-Click Set Commands:</span>
         </div>
         <div className="grid grid-cols-2 gap-2">
           {EXAMPLE_PROMPTS.map((ex, idx) => (
@@ -136,9 +138,9 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
               key={idx}
               type="button"
               onClick={() => handleApplyExample(ex.text)}
-              className="text-left p-2 rounded-xl bg-white hover:bg-indigo-50/80 border border-slate-200 hover:border-indigo-400 text-slate-800 transition-all shadow-sm group"
+              className="text-left p-2 rounded-xl bg-white hover:bg-teal-50/70 border border-slate-200 hover:border-teal-500 text-slate-800 transition-all shadow-sm"
             >
-              <span className="font-bold text-xs text-indigo-700 block">
+              <span className="font-bold text-xs text-teal-800 block">
                 {ex.title}
               </span>
               <span className="text-slate-500 text-[11px] line-clamp-1">

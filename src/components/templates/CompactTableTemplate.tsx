@@ -2,7 +2,11 @@
 
 import React from "react";
 import { InvoiceDocument, TemplateTheme } from "@/types";
-import { formatCurrency } from "@/lib/math-engine";
+import {
+  extractSerialCore,
+  formatCurrency,
+  recalculateDocument,
+} from "@/lib/math-engine";
 
 interface TemplateProps {
   document: InvoiceDocument;
@@ -17,103 +21,117 @@ export const CompactTableTemplate: React.FC<TemplateProps> = ({
   isEditable = true,
   onUpdateDocument,
 }) => {
-  const { company, client, items, currency } = doc;
-  const primaryColor = theme.primaryColor || "#0369a1";
+  const { company, client, items, currency, deliveryDetails } = doc;
+  const isDC = doc.type === "dc";
+  const isInvoice = doc.type === "invoice";
 
-  const handleUpdateCompany = (field: string, value: any) => {
+  const commitUpdate = (partial: Partial<InvoiceDocument>) => {
     if (!onUpdateDocument) return;
-    onUpdateDocument({
-      ...doc,
-      company: { ...doc.company, [field]: value },
-    });
+    onUpdateDocument(recalculateDocument({ ...doc, ...partial }));
   };
 
-  const handleUpdateClient = (field: string, value: any) => {
-    if (!onUpdateDocument) return;
-    onUpdateDocument({
-      ...doc,
-      client: { ...doc.client, [field]: value },
-    });
+  const handleUpdateCompany = (field: string, value: string) => {
+    commitUpdate({ company: { ...doc.company, [field]: value.trim() } });
+  };
+
+  const handleUpdateClient = (field: string, value: string) => {
+    const clean = value.trim();
+    if (field === "companyName") {
+      commitUpdate({ client: { ...doc.client, companyName: clean, name: clean } });
+    } else {
+      commitUpdate({ client: { ...doc.client, [field]: clean } });
+    }
   };
 
   const handleUpdateItem = (index: number, field: string, value: any) => {
-    if (!onUpdateDocument) return;
     const newItems = [...doc.items];
-    const target = { ...newItems[index], [field]: value };
-
-    const qty = field === "quantity" ? parseFloat(value) || 0 : target.quantity;
-    const price = field === "unitPrice" ? parseFloat(value) || 0 : target.unitPrice;
-    target.total = qty * price;
-    newItems[index] = target;
-
-    onUpdateDocument({
-      ...doc,
-      items: newItems,
-    });
+    newItems[index] = { ...newItems[index], [field]: value };
+    commitUpdate({ items: newItems });
   };
+
+  const totalQty = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
 
   return (
     <div
+      data-doc-type={doc.type}
       className="a4-page shadow-2xl rounded-sm font-sans flex flex-col justify-between text-xs"
-      style={{
-        fontFamily: "var(--font-inter)",
-      }}
+      style={{ fontFamily: "var(--font-inter)" }}
     >
       <div>
         {/* Compact Header */}
         <div className="flex justify-between items-center pb-3 border-b border-slate-300">
           <div>
-            <h1
+            <h2
               contentEditable={isEditable}
               suppressContentEditableWarning
-              onBlur={(e) => handleUpdateCompany("name", e.currentTarget.textContent || "")}
+              onBlur={(e) =>
+                handleUpdateCompany("name", e.currentTarget.textContent || "")
+              }
               className="text-xl font-bold text-slate-900 editable-field"
             >
               {company.name}
-            </h1>
-            <p
-              contentEditable={isEditable}
-              suppressContentEditableWarning
-              onBlur={(e) => handleUpdateCompany("address", e.currentTarget.textContent || "")}
-              className="text-[11px] text-slate-600 editable-field"
-            >
-              {company.address || "Plot 42, Industrial Area, Kot Lakhpat, Lahore"} | {company.phone || "+92 300 1234567"}
+            </h2>
+            <p className="text-[11px] text-slate-600">
+              {[company.address, company.phone, company.email]
+                .filter(Boolean)
+                .join(" | ")}
             </p>
             {company.ntnNumber && (
-              <p className="font-mono text-[10px] text-slate-700 font-bold">NTN: {company.ntnNumber}</p>
+              <p className="font-mono text-[10px] text-slate-700 font-bold">
+                NTN: {company.ntnNumber}
+              </p>
             )}
           </div>
           <div className="text-right">
             <span className="text-lg font-black uppercase tracking-wider text-slate-800">
-              {doc.type === "quotation" ? "QUOTATION" : "INVOICE"}
+              {isDC ? "DELIVERY CHALLAN (DC)" : isInvoice ? "TAX INVOICE" : "QUOTATION"}
             </span>
-            <p className="font-mono text-[11px] font-bold text-slate-600">Doc: {doc.docNumber}</p>
+            <p
+              contentEditable={isEditable}
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                commitUpdate({
+                  serialNumber: extractSerialCore(e.currentTarget.textContent || ""),
+                })
+              }
+              className="font-mono text-[11px] font-bold text-slate-900 editable-field"
+            >
+              {doc.docNumber}
+            </p>
+            <p className="font-mono text-[10px] text-slate-500">
+              Set: {doc.quotationNo} • {doc.invoiceNo} • {doc.dcNo}
+            </p>
             <p className="text-[11px] text-slate-600">Date: {doc.issueDate}</p>
           </div>
         </div>
 
         {/* Compact Client Row */}
-        <div className="py-2.5 px-3 bg-slate-100 my-3 rounded-xl flex justify-between items-center text-[11px] border border-slate-200">
+        <div className="py-2.5 px-3 bg-slate-100 my-3 rounded-xl flex justify-between items-center text-[11px] border border-slate-200 gap-3">
           <div>
-            <span className="font-bold text-slate-700">Client: </span>
+            <span className="font-bold text-slate-700">
+              {isDC ? "Consignee: " : "Client: "}
+            </span>
             <strong
               contentEditable={isEditable}
               suppressContentEditableWarning
-              onBlur={(e) => handleUpdateClient("companyName", e.currentTarget.textContent || "")}
+              onBlur={(e) =>
+                handleUpdateClient("companyName", e.currentTarget.textContent || "")
+              }
               className="text-slate-900 editable-field font-bold"
             >
               {client.companyName || client.name}
             </strong>
-            <span
-              contentEditable={isEditable}
-              suppressContentEditableWarning
-              onBlur={(e) => handleUpdateClient("address", e.currentTarget.textContent || "")}
-              className="text-slate-600 ml-2 editable-field"
-            >
-              ({client.address || "Sundar Industrial Estate, Lahore"})
-            </span>
+            {(deliveryDetails?.deliveryAddress || client.address) && (
+              <span className="text-slate-600 ml-2">
+                (
+                {isDC && deliveryDetails?.deliveryAddress
+                  ? deliveryDetails.deliveryAddress
+                  : client.address}
+                )
+              </span>
+            )}
           </div>
-          <div className="font-mono">
+          <div className="font-mono text-right">
             {client.phone && <span className="mr-3">Ph: {client.phone}</span>}
             {client.ntnNumber && <span>NTN: {client.ntnNumber}</span>}
           </div>
@@ -124,25 +142,44 @@ export const CompactTableTemplate: React.FC<TemplateProps> = ({
           <table className="w-full text-left text-[11px]">
             <thead className="bg-slate-800 text-white font-bold uppercase text-[10px]">
               <tr>
-                <th className="py-2 px-2.5 w-8 text-center">#</th>
-                <th className="py-2 px-2.5 w-20">Code</th>
+                <th className="py-2 px-2.5 w-8 text-center">Sr.</th>
+                <th className="py-2 px-2.5 w-24">Serial/Code</th>
                 <th className="py-2 px-2.5">Item Description & Specs</th>
                 <th className="py-2 px-2.5 w-14 text-center">Qty</th>
                 <th className="py-2 px-2.5 w-14 text-center">Unit</th>
-                <th className="py-2 px-2.5 w-24 text-right">Rate</th>
-                <th className="py-2 px-2.5 w-28 text-right">Total</th>
+                {isDC ? (
+                  <th className="py-2 px-2.5 w-32 text-left">Condition</th>
+                ) : (
+                  <>
+                    <th className="py-2 px-2.5 w-24 text-right">Rate</th>
+                    <th className="py-2 px-2.5 w-28 text-right">Total</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {items.map((item, idx) => (
-                <tr key={idx} className={idx % 2 === 0 ? "bg-white" : "bg-slate-50/60"}>
-                  <td className="py-2 px-2.5 text-center text-slate-500 font-mono">{idx + 1}</td>
-                  <td className="py-2 px-2.5 font-mono text-[10px] text-slate-600">{item.itemCode || "-"}</td>
+                <tr
+                  key={item.id || idx}
+                  className={idx % 2 === 0 ? "bg-white" : "bg-slate-50/60"}
+                >
+                  <td className="py-2 px-2.5 text-center text-slate-600 font-mono font-bold">
+                    {item.serialNo || idx + 1}
+                  </td>
+                  <td className="py-2 px-2.5 font-mono text-[10px] text-slate-600">
+                    {item.itemCode || `SN-${(idx + 1).toString().padStart(3, "0")}`}
+                  </td>
                   <td className="py-2 px-2.5">
                     <span
                       contentEditable={isEditable}
                       suppressContentEditableWarning
-                      onBlur={(e) => handleUpdateItem(idx, "description", e.currentTarget.textContent || "")}
+                      onBlur={(e) =>
+                        handleUpdateItem(
+                          idx,
+                          "description",
+                          e.currentTarget.textContent || ""
+                        )
+                      }
                       className="font-bold text-slate-900 editable-field"
                     >
                       {item.description}
@@ -151,7 +188,13 @@ export const CompactTableTemplate: React.FC<TemplateProps> = ({
                       <span
                         contentEditable={isEditable}
                         suppressContentEditableWarning
-                        onBlur={(e) => handleUpdateItem(idx, "specification", e.currentTarget.textContent || "")}
+                        onBlur={(e) =>
+                          handleUpdateItem(
+                            idx,
+                            "specification",
+                            e.currentTarget.textContent || ""
+                          )
+                        }
                         className="text-[10px] text-slate-500 block editable-field"
                       >
                         {item.specification}
@@ -161,7 +204,13 @@ export const CompactTableTemplate: React.FC<TemplateProps> = ({
                   <td
                     contentEditable={isEditable}
                     suppressContentEditableWarning
-                    onBlur={(e) => handleUpdateItem(idx, "quantity", parseFloat(e.currentTarget.textContent || "1") || 1)}
+                    onBlur={(e) =>
+                      handleUpdateItem(
+                        idx,
+                        "quantity",
+                        parseFloat(e.currentTarget.textContent || "0") || 0
+                      )
+                    }
                     className="py-2 px-2.5 text-center font-mono font-bold editable-field"
                   >
                     {item.quantity}
@@ -169,67 +218,149 @@ export const CompactTableTemplate: React.FC<TemplateProps> = ({
                   <td
                     contentEditable={isEditable}
                     suppressContentEditableWarning
-                    onBlur={(e) => handleUpdateItem(idx, "unit", e.currentTarget.textContent || "pcs")}
+                    onBlur={(e) =>
+                      handleUpdateItem(
+                        idx,
+                        "unit",
+                        e.currentTarget.textContent || "pcs"
+                      )
+                    }
                     className="py-2 px-2.5 text-center text-slate-600 editable-field"
                   >
                     {item.unit}
                   </td>
-                  <td
-                    contentEditable={isEditable}
-                    suppressContentEditableWarning
-                    onBlur={(e) => {
-                      const cleanNum = parseFloat(e.currentTarget.textContent?.replace(/[^0-9.]/g, "") || "0");
-                      handleUpdateItem(idx, "unitPrice", cleanNum);
-                    }}
-                    className="py-2 px-2.5 text-right font-mono font-bold text-slate-800 editable-field"
-                  >
-                    {formatCurrency(item.unitPrice, currency)}
-                  </td>
-                  <td className="py-2 px-2.5 text-right font-mono font-black text-slate-900">
-                    {formatCurrency(item.total, currency)}
-                  </td>
+                  {isDC ? (
+                    <td
+                      contentEditable={isEditable}
+                      suppressContentEditableWarning
+                      onBlur={(e) =>
+                        handleUpdateItem(
+                          idx,
+                          "remarks",
+                          e.currentTarget.textContent || ""
+                        )
+                      }
+                      className="py-2 px-2.5 text-slate-700 editable-field"
+                    >
+                      {item.remarks || "Good Order"}
+                    </td>
+                  ) : (
+                    <>
+                      <td
+                        contentEditable={isEditable}
+                        suppressContentEditableWarning
+                        onBlur={(e) => {
+                          const cleanNum =
+                            parseFloat(
+                              e.currentTarget.textContent?.replace(/[^0-9.]/g, "") || "0"
+                            ) || 0;
+                          handleUpdateItem(idx, "unitPrice", cleanNum);
+                        }}
+                        className="py-2 px-2.5 text-right font-mono font-bold text-slate-800 editable-field"
+                      >
+                        {formatCurrency(item.unitPrice, currency)}
+                      </td>
+                      <td className="py-2 px-2.5 text-right font-mono font-black text-slate-900">
+                        {formatCurrency(item.total, currency)}
+                      </td>
+                    </>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        {/* Totals */}
-        <div className="mt-3 flex justify-between items-start">
-          <div className="w-[55%] text-[11px] space-y-1.5">
-            <p className="italic text-slate-800 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-              <strong>In Words:</strong> {doc.amountInWords}
-            </p>
-            {doc.notes && <p className="text-slate-600 text-[10px]">{doc.notes}</p>}
+        {/* Totals / DC Summary */}
+        {isDC ? (
+          <div className="mt-3 flex justify-between items-center bg-slate-100 p-2.5 rounded-xl border border-slate-300 text-[11px]">
+            <span>
+              {doc.dcNotes || "Goods received in good order and condition."}
+            </span>
+            <strong className="font-mono text-xs text-slate-900">
+              Total Qty Delivered: {totalQty}
+            </strong>
           </div>
+        ) : (
+          <div className="mt-3 flex justify-between items-start">
+            <div className="w-[55%] text-[11px] space-y-1.5">
+              <p className="italic text-slate-800 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <strong>In Words:</strong> {doc.amountInWords}
+              </p>
+              {doc.notes && <p className="text-slate-600 text-[10px]">{doc.notes}</p>}
+            </div>
 
-          <div className="w-[38%] text-[11px]">
-            <table className="w-full">
-              <tbody className="divide-y divide-slate-200">
-                <tr>
-                  <td className="py-1 px-1 text-slate-600">Subtotal:</td>
-                  <td className="py-1 px-1 text-right font-mono font-bold">{formatCurrency(doc.subtotal, currency)}</td>
-                </tr>
-                {doc.taxes.map((t, i) => (
-                  <tr key={i}>
-                    <td className="py-1 px-1 text-slate-600">{t.name} ({t.rate}%):</td>
-                    <td className="py-1 px-1 text-right font-mono font-bold">+{formatCurrency(t.amount, currency)}</td>
+            <div className="w-[38%] text-[11px]">
+              <table className="w-full">
+                <tbody className="divide-y divide-slate-200">
+                  <tr>
+                    <td className="py-1 px-1 text-slate-600">Subtotal:</td>
+                    <td className="py-1 px-1 text-right font-mono font-bold">
+                      {formatCurrency(doc.subtotal, currency)}
+                    </td>
                   </tr>
-                ))}
-                <tr className="font-bold text-slate-900 border-t-2 border-slate-800 text-xs">
-                  <td className="py-1.5 px-1 uppercase">Total:</td>
-                  <td className="py-1.5 px-1 text-right font-mono text-sm">{formatCurrency(doc.grandTotal, currency)}</td>
-                </tr>
-              </tbody>
-            </table>
+                  {doc.overallDiscountAmount ? (
+                    <tr className="text-rose-600">
+                      <td className="py-1 px-1">
+                        {doc.overallDiscountType === "fixed"
+                          ? "Discount:"
+                          : `Discount (${doc.overallDiscountValue}%):`}
+                      </td>
+                      <td className="py-1 px-1 text-right font-mono font-bold">
+                        -{formatCurrency(doc.overallDiscountAmount, currency)}
+                      </td>
+                    </tr>
+                  ) : null}
+                  {doc.taxes.map((t, i) => (
+                    <tr key={i}>
+                      <td className="py-1 px-1 text-slate-600">
+                        {t.name} ({t.rate}%):
+                      </td>
+                      <td className="py-1 px-1 text-right font-mono font-bold">
+                        +{formatCurrency(t.amount, currency)}
+                      </td>
+                    </tr>
+                  ))}
+                  {doc.shippingFee ? (
+                    <tr>
+                      <td className="py-1 px-1 text-slate-600">Shipping:</td>
+                      <td className="py-1 px-1 text-right font-mono font-bold">
+                        +{formatCurrency(doc.shippingFee, currency)}
+                      </td>
+                    </tr>
+                  ) : null}
+                  <tr className="font-bold text-slate-900 border-t-2 border-slate-800 text-xs">
+                    <td className="py-1.5 px-1 uppercase">Total:</td>
+                    <td className="py-1.5 px-1 text-right font-mono text-sm">
+                      {formatCurrency(doc.grandTotal, currency)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Footer */}
       <div className="mt-4 pt-2 border-t border-slate-300 flex justify-between items-center text-[10px] text-slate-500">
-        <div>{doc.termsAndConditions?.[0] || "Valid for 15 days from issuance."}</div>
-        <div className="font-bold text-slate-800">Auth. Signatory - {company.name}</div>
+        {isDC ? (
+          <>
+            <div className="font-bold text-slate-800">
+              Received By (Sign & Stamp): ______________________
+            </div>
+            <div className="font-bold text-slate-800">
+              Dispatched By - {company.name}
+            </div>
+          </>
+        ) : (
+          <>
+            <div>{doc.termsAndConditions?.[0] || ""}</div>
+            <div className="font-bold text-slate-800">
+              Auth. Signatory - {company.name}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
