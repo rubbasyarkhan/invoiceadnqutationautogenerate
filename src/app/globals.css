@@ -6,24 +6,43 @@
 :root {
   --font-inter: var(--font-inter, system-ui, -apple-system, sans-serif);
   --font-outfit: var(--font-outfit, system-ui, -apple-system, sans-serif);
+
+  /* Concept 1 — Clean Sidebar SaaS Design Tokens */
+  --ds-sidebar-bg: #073b3a;
+  --ds-sidebar-surface: #0c4a48;
+  --ds-sidebar-active: #135d5a;
+  --ds-primary: #0d6e66;
+  --ds-primary-hover: #095952;
+  --ds-mint-accent: #109e78;
+  --ds-mint-soft: #eaf8f3;
+  --ds-mint-border: #c5ebe0;
+  --ds-canvas-bg: #f4f7f8;
+  --ds-surface: #ffffff;
+  --ds-border: #e4e9ee;
+  --ds-text-main: #0f172a;
+  --ds-text-muted: #5b6777;
 }
 
 body {
   font-family: var(--font-inter);
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: var(--ds-canvas-bg);
+  color: var(--ds-text-main);
   margin: 0;
   padding: 0;
 }
 
-/* Custom scrollbars */
+.font-outfit {
+  font-family: var(--font-outfit);
+}
+
+/* Subtle custom scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
@@ -35,7 +54,7 @@ body {
   background: #94a3b8;
 }
 
-/* A4 Sheet Dimensions & Crisp Paper Styling */
+/* A4 Sheet Dimensions & Crisp Paper Styling (Document-Generation Integrity Preserved) */
 .a4-page {
   width: 210mm;
   min-height: 297mm;
@@ -44,13 +63,13 @@ body {
   box-sizing: border-box;
   background: #ffffff;
   color: #0f172a;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.08), 0 4px 12px -4px rgba(15, 23, 42, 0.04);
   border: 1px solid #e2e8f0;
 }
 
 /* Editable in-place field styling */
 .editable-field {
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
   border-radius: 4px;
   padding: 1px 4px;
   margin: -1px -4px;
@@ -64,7 +83,7 @@ body {
 
 .editable-field:focus {
   background-color: #ffffff;
-  box-shadow: 0 0 0 2px #6366f1;
+  box-shadow: 0 0 0 2px #0d6e66;
 }
 
 @media screen and (max-width: 900px) {

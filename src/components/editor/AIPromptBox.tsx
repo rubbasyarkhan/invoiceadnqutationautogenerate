@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Sparkles, ArrowRight, Loader2, Wand2, Lightbulb } from "lucide-react";
+import { Sparkles, Loader2, ChevronDown, ChevronUp } from "lucide-react";
 import { VoiceRecorder } from "./VoiceRecorder";
 
 interface AIPromptBoxProps {
@@ -32,9 +32,9 @@ const EXAMPLE_PROMPTS = [
 export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
   onGenerate,
   isGenerating,
-  companyName,
 }) => {
   const [promptText, setPromptText] = useState("");
+  const [showExamples, setShowExamples] = useState(false);
 
   const handleVoiceTranscript = (text: string) => {
     setPromptText(text);
@@ -62,94 +62,91 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
   };
 
   return (
-    <div className="space-y-3">
-      {/* Big Voice Dictation Button */}
-      <VoiceRecorder
-        onTranscript={handleVoiceTranscript}
-        isProcessing={isGenerating}
-      />
-
-      {/* Clean High-Contrast Prompt Box */}
-      <div className="rounded-2xl bg-white border border-slate-200 p-3.5 shadow-sm focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-100 transition-all">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <div className="flex items-center space-x-1.5 min-w-0">
-            <Wand2 className="w-4 h-4 text-teal-700 shrink-0" />
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-800 truncate">
-              AI Set Builder (Quote + Inv + DC)
-            </span>
+    <div className="rounded-2xl bg-[#EAF8F3] border border-[#C5EBE0] p-3.5 space-y-2.5">
+      {/* Header Row */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-6 h-6 rounded-lg bg-[#109E78] text-white flex items-center justify-center shrink-0">
+            <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <span className="text-[11px] text-slate-500 font-medium truncate max-w-[145px] shrink-0">
-            <strong className="text-slate-900">{companyName}</strong>
+          <span className="text-xs font-bold text-[#073B3A] truncate">
+            AI Assistant — Update All 3 Documents
           </span>
         </div>
 
+        <button
+          type="button"
+          onClick={() => setShowExamples((prev) => !prev)}
+          className="text-[11px] font-semibold text-[#0D6E66] hover:text-[#073B3A] inline-flex items-center gap-1 shrink-0"
+        >
+          <span>Quick Commands</span>
+          {showExamples ? (
+            <ChevronUp className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5" />
+          )}
+        </button>
+      </div>
+
+      {/* Input + Voice + Generate Row */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
         <textarea
           id="ai-prompt-textarea"
           value={promptText}
           onChange={(e) => setPromptText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
               handleSubmit();
             }
           }}
-          placeholder="Type or speak once to update Quotation, Tax Invoice & DC Challan together..."
-          rows={2}
+          placeholder="e.g. Add 3 pressure gauges at 4,500 or set vehicle to LEA-9980..."
+          rows={1}
           disabled={isGenerating}
-          className="w-full bg-slate-50 rounded-xl p-2.5 text-sm text-slate-900 placeholder-slate-400 resize-none border border-slate-200 focus:outline-none focus:bg-white focus:border-teal-600 leading-relaxed font-sans"
+          className="flex-1 min-h-[38px] bg-white rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 resize-none border border-[#C5EBE0] focus:outline-none focus:border-[#0D6E66]"
         />
 
-        <div className="flex items-center justify-between pt-2.5 mt-0.5">
-          <span className="text-[11px] text-slate-400 hidden sm:inline">
-            Updates all 3 aligned documents in one go
-          </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <VoiceRecorder
+            onTranscript={handleVoiceTranscript}
+            isProcessing={isGenerating}
+          />
 
           <button
             type="button"
             id="ai-apply-btn"
             onClick={() => handleSubmit()}
             disabled={!promptText.trim() || isGenerating}
-            className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs shadow-md transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
+            className="h-9 px-4 rounded-xl bg-[#109E78] hover:bg-[#0D6E66] text-white font-semibold text-xs shadow-sm inline-flex items-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isGenerating ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Updating Set...</span>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Applying...</span>
               </>
             ) : (
-              <>
-                <Sparkles className="w-4 h-4" />
-                <span>Generate / Update Set</span>
-                <ArrowRight className="w-4 h-4 ml-0.5" />
-              </>
+              <span>Generate</span>
             )}
           </button>
         </div>
       </div>
 
-      {/* Quick One-Click Example Buttons */}
-      <div className="space-y-1.5">
-        <div className="flex items-center space-x-1.5 text-xs text-slate-600 px-1 font-semibold">
-          <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
-          <span>Quick 1-Click Set Commands:</span>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
+      {/* Collapsible Quick 1-Click Commands */}
+      {showExamples && (
+        <div className="pt-1 flex flex-wrap gap-1.5">
           {EXAMPLE_PROMPTS.map((ex, idx) => (
             <button
               key={idx}
               type="button"
               onClick={() => handleApplyExample(ex.text)}
-              className="text-left p-2 rounded-xl bg-white hover:bg-teal-50/70 border border-slate-200 hover:border-teal-500 text-slate-800 transition-all shadow-sm"
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#0D6E66] text-[#073B3A] hover:text-white border border-[#C5EBE0] text-[11px] font-semibold transition"
+              title={ex.text}
             >
-              <span className="font-bold text-xs text-teal-800 block">
-                {ex.title}
-              </span>
-              <span className="text-slate-500 text-[11px] line-clamp-1">
-                {ex.text}
-              </span>
+              {ex.title}
             </button>
           ))}
         </div>
-      </div>
+      )}
     </div>
   );
 };

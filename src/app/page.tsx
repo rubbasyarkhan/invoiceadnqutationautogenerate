@@ -29,12 +29,20 @@ import {
   deleteDocument,
 } from "@/lib/storage-manager";
 import { exportCompleteSetToPdf, exportToPdf } from "@/lib/export-utils";
-import { Navbar } from "@/components/layout/Navbar";
+import {
+  AppSidebar,
+  WorkspaceSection,
+} from "@/components/layout/AppSidebar";
+import { TopHeader } from "@/components/layout/TopHeader";
+import { HomeLandingView } from "@/components/home/HomeLandingView";
+import { SavedSetsView } from "@/components/views/SavedSetsView";
+import { TemplatesView } from "@/components/views/TemplatesView";
+import { CompaniesView } from "@/components/views/CompaniesView";
+import { SettingsView } from "@/components/views/SettingsView";
 import { EditorSidebar } from "@/components/editor/EditorSidebar";
 import { DocumentPreview } from "@/components/preview/DocumentPreview";
 import { CompanyModal } from "@/components/modals/CompanyModal";
 import { WordTemplateImporterModal } from "@/components/modals/WordTemplateImporterModal";
-import { DocumentHistoryModal } from "@/components/modals/DocumentHistoryModal";
 import { WhatsAppModal } from "@/components/modals/WhatsAppModal";
 import confetti from "canvas-confetti";
 
@@ -45,10 +53,19 @@ import {
 } from "@/lib/firebase";
 
 export default function Home() {
+  // Primary Navigation State — First Screen lands on Home Page
+  const [activeSection, setActiveSection] =
+    useState<WorkspaceSection>("home");
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] =
+    useState<boolean>(false);
+
+  // Core Business Data States
   const [companies, setCompanies] = useState<CompanyProfile[]>(
     DEFAULT_SAMPLE_COMPANIES
   );
-  const [templates, setTemplates] = useState<TemplateTheme[]>(BUILTIN_TEMPLATES);
+  const [templates, setTemplates] =
+    useState<TemplateTheme[]>(BUILTIN_TEMPLATES);
   const [activeCompany, setActiveCompany] = useState<CompanyProfile>(
     DEFAULT_SAMPLE_COMPANIES[0]
   );
@@ -70,7 +87,6 @@ export default function Home() {
   // Modals state
   const [isCompanyModalOpen, setIsCompanyModalOpen] = useState(false);
   const [isTemplateImporterOpen, setIsTemplateImporterOpen] = useState(false);
-  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
 
   // Load stored data on mount & subscribe to Firestore
@@ -83,7 +99,8 @@ export default function Home() {
 
         const storedComps = await getStoredCompanies();
         setCompanies(storedComps);
-        const defComp = storedComps.find((c) => c.isDefault) || storedComps[0];
+        const defComp =
+          storedComps.find((c) => c.isDefault) || storedComps[0];
         if (defComp) setActiveCompany(defComp);
 
         const storedTpls = await getStoredTemplates();
@@ -93,7 +110,6 @@ export default function Home() {
         const docs = await getSavedDocuments();
         setSavedDocs(docs);
 
-        // Align initial unsaved workspace serial to next available sequence if history exists
         if (docs.length > 0) {
           const nextSerial = generateNextSerialNumber(docs);
           setCurrentDoc((prev) =>
@@ -139,12 +155,17 @@ export default function Home() {
   };
 
   // Switch preview mode (Complete Set vs Quotation vs Invoice vs DC Challan)
-  // Keeping serial numbers & all data 100% aligned!
   const handleChangePreviewMode = (mode: PreviewMode) => {
     setPreviewMode(mode);
     if (mode !== "set") {
       setCurrentDoc((prev) => deriveDocumentForType(prev, mode));
     }
+  };
+
+  // Open the Document Editor workspace from Home / CTAs
+  const handleOpenEditor = (mode: PreviewMode = "set") => {
+    handleChangePreviewMode(mode);
+    setActiveSection("editor");
   };
 
   // Start a brand new aligned 3-in-1 Document Set with sequential serial number
@@ -201,6 +222,7 @@ export default function Home() {
 
     setCurrentDoc(freshDoc);
     setPreviewMode("set");
+    setActiveSection("editor");
     showToast(
       `New Aligned Set #${nextSerial} created (${freshDoc.quotationNo} • ${freshDoc.invoiceNo} • ${freshDoc.dcNo})`
     );
@@ -222,7 +244,7 @@ export default function Home() {
     showToast(`Switched company to: ${comp.name}`);
   };
 
-  // Pre-Built Template selection (applies immediately to Quotation, Invoice & DC Challan)
+  // Pre-Built Template selection
   const handleSelectTemplate = (templateId: string) => {
     const tpl = templates.find((t) => t.id === templateId);
     if (!tpl) return;
@@ -234,12 +256,27 @@ export default function Home() {
       themeColor: tpl.primaryColor,
     });
     setCurrentDoc(updated);
-    showToast(`Applied template "${tpl.name}" to Quotation, Invoice & DC Challan`);
+    showToast(
+      `Applied template "${tpl.name}" to Quotation, Invoice & DC Challan`
+    );
+  };
+
+  // Theme customization update
+  const handleUpdateTheme = (updatedTheme: TemplateTheme) => {
+    setActiveTemplate(updatedTheme);
+    setCurrentDoc((prev) =>
+      recalculateDocument({
+        ...prev,
+        templateId: updatedTheme.id,
+        themeColor: updatedTheme.primaryColor,
+      })
+    );
   };
 
   // Currency selection
   const handleSelectCurrency = (currencyCode: string) => {
-    const curr = DEFAULT_CURRENCIES[currencyCode] || DEFAULT_CURRENCIES.PKR;
+    const curr =
+      DEFAULT_CURRENCIES[currencyCode] || DEFAULT_CURRENCIES.PKR;
     const updated = recalculateDocument({
       ...currentDoc,
       currency: curr,
@@ -313,7 +350,9 @@ export default function Home() {
           Array.isArray(extracted.items) && extracted.items.length > 0
             ? extracted.items
             : currentDoc.items,
-        taxes: Array.isArray(extracted.taxes) ? extracted.taxes : currentDoc.taxes,
+        taxes: Array.isArray(extracted.taxes)
+          ? extracted.taxes
+          : currentDoc.taxes,
         currency: extracted.currency || currentDoc.currency,
         overallDiscountType:
           extracted.overallDiscountType || currentDoc.overallDiscountType,
@@ -332,7 +371,7 @@ export default function Home() {
 
       setCurrentDoc(merged);
       try {
-        confetti({ particleCount: 40, spread: 70, origin: { y: 0.2 } });
+        confetti({ particleCount: 35, spread: 65, origin: { y: 0.2 } });
       } catch {}
       showToast(
         `Complete Set #${merged.serialNumber} Updated (${merged.quotationNo} • ${merged.invoiceNo} • ${merged.dcNo})`
@@ -351,7 +390,7 @@ export default function Home() {
     try {
       const updatedList = await saveDocument(currentDoc);
       setSavedDocs(updatedList);
-      confetti({ particleCount: 50, spread: 60, origin: { y: 0.1 } });
+      confetti({ particleCount: 45, spread: 60, origin: { y: 0.1 } });
       showToast(
         `Saved Complete Set #${currentDoc.serialNumber} (${currentDoc.quotationNo}, ${currentDoc.invoiceNo}, ${currentDoc.dcNo})!`
       );
@@ -369,7 +408,7 @@ export default function Home() {
     try {
       const success = await exportCompleteSetToPdf(currentDoc);
       if (success) {
-        confetti({ particleCount: 60, spread: 80, origin: { y: 0.3 } });
+        confetti({ particleCount: 55, spread: 75, origin: { y: 0.3 } });
         showToast(
           `Downloaded Complete Set PDF (${currentDoc.quotationNo} + ${currentDoc.invoiceNo} + ${currentDoc.dcNo})!`
         );
@@ -424,79 +463,199 @@ export default function Home() {
       company: newComp,
       templateId: newTpl.id,
       themeColor: newTpl.primaryColor,
-      termsAndConditions: newComp.defaultTerms || currentDoc.termsAndConditions,
+      termsAndConditions:
+        newComp.defaultTerms || currentDoc.termsAndConditions,
       notes: newComp.defaultNotes || currentDoc.notes,
     });
 
     setCurrentDoc(updatedDoc);
-    confetti({ particleCount: 80, spread: 100, origin: { y: 0.3 } });
-    showToast(`Template "${newTpl.name}" imported for Quotation, Invoice & DC!`);
+    setActiveSection("editor");
+    confetti({ particleCount: 70, spread: 90, origin: { y: 0.3 } });
+    showToast(
+      `Template "${newTpl.name}" imported for Quotation, Invoice & DC!`
+    );
+  };
+
+  // Load Saved Set into Editor
+  const handleLoadSavedDocument = (
+    doc: InvoiceDocument,
+    targetMode: PreviewMode = "set"
+  ) => {
+    const normalized = recalculateDocument(doc);
+    setCurrentDoc(normalized);
+    setPreviewMode(targetMode);
+    const comp =
+      companies.find((c) => c.id === normalized.company.id) ||
+      normalized.company;
+    setActiveCompany(comp);
+    const tpl =
+      templates.find((t) => t.id === normalized.templateId) || templates[0];
+    setActiveTemplate(tpl);
+    setActiveSection("editor");
+    showToast(
+      `Loaded Set #${normalized.serialNumber} (${normalized.quotationNo} • ${normalized.invoiceNo} • ${normalized.dcNo})`
+    );
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-100 text-slate-900 selection:bg-teal-700 selection:text-white">
-      {/* Top Navigation */}
-      <Navbar
-        document={currentDoc}
-        previewMode={previewMode}
-        companies={companies}
-        templates={templates}
-        activeCompany={activeCompany}
-        activeTemplate={activeTemplate}
-        onSelectCompany={handleSelectCompany}
-        onSelectTemplate={handleSelectTemplate}
-        onSelectCurrency={handleSelectCurrency}
-        onChangePreviewMode={handleChangePreviewMode}
-        onCreateNewSet={handleCreateNewSet}
-        onSaveDocument={handleSaveDocument}
-        onExportCompleteSetPdf={handleExportCompleteSetPdf}
-        onExportSinglePdf={handleExportSinglePdf}
-        onPrint={() => window.print()}
-        onOpenWhatsApp={() => setIsWhatsAppModalOpen(true)}
-        onOpenHistory={() => setIsHistoryModalOpen(true)}
-        onOpenCompanyModal={() => setIsCompanyModalOpen(true)}
-        onOpenTemplateImporter={() => setIsTemplateImporterOpen(true)}
-        isSaving={isSaving}
-        isExportingPdf={isExportingPdf}
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex bg-[#F4F7F8] text-slate-900 selection:bg-[#0D6E66] selection:text-white print-visible-container">
+      {/* Persistent Collapsible Left Sidebar */}
+      <AppSidebar
+        activeSection={activeSection}
+        onNavigate={(section) => setActiveSection(section)}
+        savedCount={savedDocs.length}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
+        isMobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
 
-      {/* Main Split-Screen Workspace */}
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-0 overflow-hidden lg:h-[calc(100vh-62px)]">
-        {/* Left Side: Input, Voice, Serials & Pre-Built Template Controls (5 Cols) */}
-        <div className="lg:col-span-5 h-full overflow-hidden no-print">
-          <EditorSidebar
+      {/* Right Main Workspace Column */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 lg:h-full print-visible-container">
+        <TopHeader
+          activeSection={activeSection}
+          document={currentDoc}
+          companies={companies}
+          templates={templates}
+          activeCompany={activeCompany}
+          activeTemplate={activeTemplate}
+          onSelectCompany={handleSelectCompany}
+          onSelectTemplate={handleSelectTemplate}
+          onSelectCurrency={handleSelectCurrency}
+          onNavigate={setActiveSection}
+          onCreateNewSet={handleCreateNewSet}
+          onSaveDocument={handleSaveDocument}
+          onExportCompleteSetPdf={handleExportCompleteSetPdf}
+          onExportSinglePdf={handleExportSinglePdf}
+          onPrint={() => window.print()}
+          onOpenWhatsApp={() => setIsWhatsAppModalOpen(true)}
+          onOpenCompanyModal={() => setIsCompanyModalOpen(true)}
+          onOpenTemplateImporter={() => setIsTemplateImporterOpen(true)}
+          onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+          isSaving={isSaving}
+          isExportingPdf={isExportingPdf}
+        />
+
+        {/* Workspace Active Section Content */}
+        {activeSection === "home" && (
+          <HomeLandingView
             document={currentDoc}
-            theme={activeTemplate}
+            savedDocs={savedDocs}
+            onStartCreateSet={(mode) => handleOpenEditor(mode || "set")}
+            onNavigate={setActiveSection}
+            onOpenTemplateImporter={() => setIsTemplateImporterOpen(true)}
+            onLoadSavedDocument={handleLoadSavedDocument}
+          />
+        )}
+
+        {activeSection === "editor" && (
+          <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-0 overflow-hidden print-visible-container">
+            {/* Left Split Panel: Organized Document Forms & Docked AI Assistant (5 Cols) */}
+            <div className="lg:col-span-5 h-full min-h-0 overflow-hidden no-print">
+              <EditorSidebar
+                document={currentDoc}
+                theme={activeTemplate}
+                templates={templates}
+                onUpdateDocument={(updated) =>
+                  setCurrentDoc(recalculateDocument(updated))
+                }
+                onUpdateTheme={handleUpdateTheme}
+                onGenerateAI={handleGenerateAI}
+                isGeneratingAI={isGeneratingAI}
+              />
+            </div>
+
+            {/* Right Split Panel: Spacious Live A4 Preview (7 Cols) */}
+            <div className="lg:col-span-7 h-full min-h-0 overflow-hidden flex flex-col print-visible-container">
+              <DocumentPreview
+                document={currentDoc}
+                theme={activeTemplate}
+                previewMode={previewMode}
+                onChangePreviewMode={handleChangePreviewMode}
+                isEditable={true}
+                onUpdateDocument={(updated) =>
+                  setCurrentDoc(recalculateDocument(updated))
+                }
+              />
+            </div>
+          </main>
+        )}
+
+        {activeSection === "saved" && (
+          <SavedSetsView
+            documents={savedDocs}
+            onLoadDocument={handleLoadSavedDocument}
+            onDeleteDocument={async (docId) => {
+              const updated = await deleteDocument(docId);
+              setSavedDocs(updated);
+              showToast("Document set removed.");
+            }}
+            onCreateNewSet={() => handleOpenEditor("set")}
+          />
+        )}
+
+        {activeSection === "templates" && (
+          <TemplatesView
             templates={templates}
-            onUpdateDocument={(updated) => setCurrentDoc(recalculateDocument(updated))}
-            onUpdateTheme={setActiveTemplate}
-            onGenerateAI={handleGenerateAI}
-            isGeneratingAI={isGeneratingAI}
+            activeTemplate={activeTemplate}
+            onSelectTemplate={handleSelectTemplate}
+            onUpdateTheme={handleUpdateTheme}
+            onOpenTemplateImporter={() => setIsTemplateImporterOpen(true)}
+            onOpenEditor={() => handleOpenEditor("set")}
           />
-        </div>
+        )}
 
-        {/* Right Side: Live A4 Complete Set Preview — Quotation + Invoice + DC (7 Cols) */}
-        <div className="lg:col-span-7 h-full overflow-hidden p-3 sm:p-4 flex flex-col print-visible-container">
-          <DocumentPreview
+        {activeSection === "companies" && (
+          <CompaniesView
+            companies={companies}
+            activeCompany={activeCompany}
+            onSelectCompany={handleSelectCompany}
+            onOpenCompanyModal={() => setIsCompanyModalOpen(true)}
+            onDeleteCompany={async (id) => {
+              const updated = await deleteCompanyProfile(id);
+              setCompanies(updated);
+              if (activeCompany.id === id && updated[0]) {
+                setActiveCompany(updated[0]);
+                setCurrentDoc((prev) =>
+                  recalculateDocument({ ...prev, company: updated[0] })
+                );
+              }
+              showToast("Company profile deleted.");
+            }}
+          />
+        )}
+
+        {activeSection === "settings" && (
+          <SettingsView
             document={currentDoc}
-            theme={activeTemplate}
+            companies={companies}
+            templates={templates}
+            activeCompany={activeCompany}
+            activeTemplate={activeTemplate}
             previewMode={previewMode}
+            savedCount={savedDocs.length}
+            onSelectCompany={handleSelectCompany}
+            onSelectTemplate={handleSelectTemplate}
+            onSelectCurrency={handleSelectCurrency}
             onChangePreviewMode={handleChangePreviewMode}
-            isEditable={true}
-            onUpdateDocument={(updated) => setCurrentDoc(recalculateDocument(updated))}
+            onUpdateSerial={(serial) =>
+              setCurrentDoc((prev) =>
+                recalculateDocument({ ...prev, serialNumber: serial })
+              )
+            }
           />
-        </div>
-      </main>
+        )}
+      </div>
 
-      {/* Toast Notification */}
+      {/* Subtle Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 px-5 py-3.5 rounded-2xl bg-slate-900 border border-teal-500 shadow-2xl text-sm font-bold text-white flex items-center space-x-2.5 animate-in slide-in-from-bottom-5 no-print">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse inline-block" />
+        <div className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl bg-[#073B3A] border border-[#135D5A] shadow-xl text-xs font-semibold text-white flex items-center gap-2.5 no-print">
+          <span className="w-2 h-2 rounded-full bg-[#34D399] inline-block" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Modals */}
+      {/* Reused Modals */}
       <CompanyModal
         isOpen={isCompanyModalOpen}
         onClose={() => setIsCompanyModalOpen(false)}
@@ -507,7 +666,9 @@ export default function Home() {
           const updated = await saveCompanyProfile(comp);
           setCompanies(updated);
           setActiveCompany(comp);
-          setCurrentDoc((prev) => recalculateDocument({ ...prev, company: comp }));
+          setCurrentDoc((prev) =>
+            recalculateDocument({ ...prev, company: comp })
+          );
           showToast(`Company profile "${comp.name}" saved!`);
         }}
         onDeleteCompany={async (id) => {
@@ -527,32 +688,6 @@ export default function Home() {
         isOpen={isTemplateImporterOpen}
         onClose={() => setIsTemplateImporterOpen(false)}
         onTemplateImported={handleTemplateImported}
-      />
-
-      <DocumentHistoryModal
-        isOpen={isHistoryModalOpen}
-        onClose={() => setIsHistoryModalOpen(false)}
-        documents={savedDocs}
-        onLoadDocument={(doc, targetMode = "set") => {
-          const normalized = recalculateDocument(doc);
-          setCurrentDoc(normalized);
-          setPreviewMode(targetMode);
-          const comp =
-            companies.find((c) => c.id === normalized.company.id) ||
-            normalized.company;
-          setActiveCompany(comp);
-          const tpl =
-            templates.find((t) => t.id === normalized.templateId) || templates[0];
-          setActiveTemplate(tpl);
-          showToast(
-            `Loaded Set #${normalized.serialNumber} (${normalized.quotationNo} • ${normalized.invoiceNo} • ${normalized.dcNo})`
-          );
-        }}
-        onDeleteDocument={async (docId) => {
-          const updated = await deleteDocument(docId);
-          setSavedDocs(updated);
-          showToast("Document set removed from history.");
-        }}
       />
 
       <WhatsAppModal

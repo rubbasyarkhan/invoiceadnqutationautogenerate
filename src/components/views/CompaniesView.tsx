@@ -1,0 +1,177 @@
+"use client";
+
+import React from "react";
+import { CompanyProfile } from "@/types";
+import {
+  Building2,
+  Plus,
+  Check,
+  Edit3,
+  Trash2,
+  MapPin,
+  Phone,
+  Mail,
+  Landmark,
+} from "lucide-react";
+
+interface CompaniesViewProps {
+  companies: CompanyProfile[];
+  activeCompany: CompanyProfile;
+  onSelectCompany: (companyId: string) => void;
+  onOpenCompanyModal: () => void;
+  onDeleteCompany: (companyId: string) => Promise<void>;
+}
+
+export const CompaniesView: React.FC<CompaniesViewProps> = ({
+  companies,
+  activeCompany,
+  onSelectCompany,
+  onOpenCompanyModal,
+  onDeleteCompany,
+}) => {
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="font-outfit text-2xl font-bold text-slate-900 tracking-tight">
+              Company Profiles
+            </h1>
+            <p className="text-sm text-[#5B6777] mt-0.5">
+              Manage your business entities, letterheads, tax identifiers and
+              bank remittance details.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenCompanyModal}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold text-xs shadow-sm transition self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add / Edit Companies</span>
+          </button>
+        </div>
+
+        {/* Company Cards Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {companies.map((comp) => {
+            const isActive = comp.id === activeCompany.id;
+            return (
+              <div
+                key={comp.id}
+                className={`rounded-2xl bg-white p-6 border transition flex flex-col justify-between gap-5 ${
+                  isActive
+                    ? "border-[#0D6E66] ring-2 ring-[#0D6E66]/15"
+                    : "border-[#E4E9EE] hover:border-[#C5EBE0]"
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#EAF8F3] text-[#0D6E66] font-bold text-base flex items-center justify-center shrink-0">
+                        {comp.name.charAt(0)}
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="font-outfit text-base font-bold text-slate-900 truncate">
+                          {comp.name}
+                        </h2>
+                        {comp.tagline && (
+                          <p className="text-xs text-[#5B6777] truncate">
+                            {comp.tagline}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {isActive && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EAF8F3] text-[#0D6E66] text-[11px] font-semibold shrink-0">
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Active</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5 text-xs text-[#5B6777] pt-1">
+                    {comp.address && (
+                      <p className="flex items-center gap-2">
+                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">{comp.address}</span>
+                      </p>
+                    )}
+                    {comp.phone && (
+                      <p className="flex items-center gap-2">
+                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>{comp.phone}</span>
+                      </p>
+                    )}
+                    {comp.email && (
+                      <p className="flex items-center gap-2">
+                        <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">{comp.email}</span>
+                      </p>
+                    )}
+                    {comp.bankDetails?.bankName && (
+                      <p className="flex items-center gap-2 text-slate-700 font-medium">
+                        <Landmark className="w-3.5 h-3.5 text-[#109E78] shrink-0" />
+                        <span className="truncate">
+                          {comp.bankDetails.bankName}
+                          {comp.bankDetails.accountNumber
+                            ? ` • A/C ${comp.bankDetails.accountNumber}`
+                            : ""}
+                        </span>
+                      </p>
+                    )}
+                    {comp.ntnNumber && (
+                      <p className="font-mono text-[11px] font-semibold text-slate-700 pt-0.5">
+                        NTN: {comp.ntnNumber}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectCompany(comp.id);
+                        onOpenCompanyModal();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F7F8] hover:bg-[#EAF0F2] text-slate-700 text-xs font-semibold transition"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+
+                    {companies.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCompany(comp.id)}
+                        className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                        title="Delete Company"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  {!isActive && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectCompany(comp.id)}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white text-xs font-semibold transition"
+                    >
+                      Set Active
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

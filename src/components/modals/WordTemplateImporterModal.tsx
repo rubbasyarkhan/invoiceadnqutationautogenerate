@@ -96,7 +96,7 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
           <div className="flex items-center space-x-2">
-            <UploadCloud className="w-5 h-5 text-purple-600" />
+            <UploadCloud className="w-5 h-5 text-[#0D6E66]" />
             <h2 className="text-lg font-bold text-slate-900">
               Import Word Document (.docx) Template
             </h2>
@@ -113,19 +113,19 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
         <div className="p-6 space-y-4 text-xs text-slate-800">
           {!extractedResult ? (
             <>
-              <p className="text-slate-600">
-                Upload your company's existing Microsoft Word quotation or invoice document (.docx). Our AI will analyze your layout, headers, columns, and styling so you can use it directly without creating one from scratch!
+              <p className="text-slate-600 leading-relaxed">
+                Upload your company&apos;s existing Microsoft Word quotation or invoice document (.docx). DocSet analyzes your letterhead, table columns and terms so you can generate aligned Quotations, Tax Invoices and Delivery Challans right away.
               </p>
 
               {/* Upload Dropzone */}
-              <label className="border-2 border-dashed border-slate-300 hover:border-purple-500 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer transition bg-slate-50 hover:bg-purple-50/50">
+              <label className="border-2 border-dashed border-slate-300 hover:border-[#0D6E66] rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer transition bg-[#F4F7F8] hover:bg-[#EAF8F3]/60">
                 <input
                   type="file"
                   accept=".docx,.doc"
                   onChange={handleFileChange}
                   className="hidden"
                 />
-                <FileText className="w-12 h-12 text-purple-600 mb-2" />
+                <FileText className="w-12 h-12 text-[#0D6E66] mb-2" />
                 <p className="font-bold text-sm text-slate-800">
                   {file ? file.name : "Click to browse or drop your .docx file here"}
                 </p>
@@ -146,12 +146,12 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
                   type="button"
                   onClick={handleProcessFile}
                   disabled={!file || isProcessing}
-                  className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold flex items-center space-x-2 shadow transition disabled:opacity-50"
+                  className="px-5 py-2.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold flex items-center space-x-2 shadow-sm transition disabled:opacity-50"
                 >
                   {isProcessing ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Analyzing Template with AI...</span>
+                      <span>Analyzing Template...</span>
                     </>
                   ) : (
                     <>
@@ -164,17 +164,17 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
             </>
           ) : (
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-start space-x-3">
-                <Check className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="p-4 rounded-2xl bg-[#EAF8F3] border border-[#C5EBE0] text-[#073B3A] flex items-start space-x-3">
+                <Check className="w-5 h-5 text-[#109E78] shrink-0 mt-0.5" />
                 <div>
                   <h4 className="font-bold text-sm">Template Extracted Successfully!</h4>
-                  <p className="text-xs text-emerald-700 mt-0.5">
-                    We detected company <strong>"{extractedResult.company.name}"</strong> with custom table headers and layout.
+                  <p className="text-xs text-[#0D6E66] mt-0.5">
+                    Detected company <strong>&ldquo;{extractedResult.company.name}&rdquo;</strong> with custom table headers and layout.
                   </p>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="p-4 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] space-y-2">
                 <p><strong>Template Name:</strong> {extractedResult.template.name}</p>
                 <p><strong>Detected Company:</strong> {extractedResult.company.name}</p>
                 {extractedResult.company.address && (
@@ -189,14 +189,14 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setExtractedResult(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-200 text-slate-700 font-bold"
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
                 >
                   Upload Another
                 </button>
                 <button
                   type="button"
                   onClick={handleApplyImport}
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow"
+                  className="px-5 py-2 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold shadow-sm"
                 >
                   Save & Use This Template Now
                 </button>
