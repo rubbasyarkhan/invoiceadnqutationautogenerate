@@ -31,6 +31,7 @@ export interface ClientDetails {
   name: string;
   companyName?: string;
   contactPerson?: string;
+  designation?: string; // e.g. "ELECTRICAL MANAGER", "PROCUREMENT HEAD"
   email?: string;
   phone?: string;
   whatsapp?: string;

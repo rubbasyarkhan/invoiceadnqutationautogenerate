@@ -2,6 +2,8 @@
 
 import React from "react";
 import {
+  DocxEmbeddedImage,
+  DocxRichParagraph,
   DocxTableColumn,
   ImportedDocxBlueprint,
   InvoiceDocument,
@@ -29,32 +31,55 @@ const DEFAULT_BLUEPRINT: ImportedDocxBlueprint = {
   poLabel: "P.O. No:",
   dueOrValidLabel: "Due Date:",
   tableBorderStyle: "full-grid",
-  tableBorderColor: "#94A3B8",
-  tableHeaderBg: "#1E293B",
-  tableHeaderTextColor: "#FFFFFF",
+  tableBorderColor: "#000000",
+  tableHeaderBg: "#FFFFFF",
+  tableHeaderTextColor: "#000000",
   columns: [
-    { id: "c_sr", headerText: "S.No.", role: "serial", widthPercent: 8, align: "center" },
-    { id: "c_desc", headerText: "Description", role: "description", widthPercent: 46, align: "left" },
-    { id: "c_qty", headerText: "Qty", role: "quantity", widthPercent: 12, align: "center" },
-    { id: "c_rate", headerText: "Unit Rate", role: "unitPrice", widthPercent: 16, align: "right" },
-    { id: "c_amt", headerText: "Amount", role: "total", widthPercent: 18, align: "right" },
+    { id: "c_sr", headerText: "S/NO", role: "serial", widthPercent: 9, align: "center" },
+    { id: "c_desc", headerText: "DESCRIPTION", role: "description", widthPercent: 49, align: "left" },
+    { id: "c_qty", headerText: "QTY", role: "quantity", widthPercent: 10, align: "center" },
+    { id: "c_rate", headerText: "RATE", role: "unitPrice", widthPercent: 15, align: "right" },
+    { id: "c_amt", headerText: "AMOUNT", role: "total", widthPercent: 17, align: "right" },
   ],
   totalsInTable: false,
+  totalsStyle: "standalone-amount-box",
   subtotalLabel: "Sub Total",
   discountLabel: "Discount",
   taxLabel: "Sales Tax",
-  grandTotalLabel: "Grand Total",
+  grandTotalLabel: "TOTAL AMOUNT",
   amountInWordsLabel: "Amount in Words:",
-  signatureColumns: ["Prepared By", "Authorized Signatory"],
+  signatureColumns: [],
 };
 
-function isDarkHex(hex: string): boolean {
+function isDarkHex(hex?: string): boolean {
   const c = (hex || "").replace(/^#/, "");
-  if (c.length !== 6) return true;
+  if (c.length !== 6) return false;
   const r = parseInt(c.slice(0, 2), 16);
   const g = parseInt(c.slice(2, 4), 16);
   const b = parseInt(c.slice(4, 6), 16);
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.58;
+}
+
+function isWhiteHex(hex?: string): boolean {
+  if (!hex) return true;
+  const c = hex.replace(/^#/, "");
+  if (c.length !== 6) return false;
+  const r = parseInt(c.slice(0, 2), 16);
+  const g = parseInt(c.slice(2, 4), 16);
+  const b = parseInt(c.slice(4, 6), 16);
+  return r > 240 && g > 240 && b > 240;
+}
+
+function formatDateForTemplate(
+  isoDate: string,
+  fmt?: "DMY_SLASH" | "DMY_DASH" | "ISO"
+): string {
+  if (!isoDate) return "";
+  const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return isoDate;
+  if (fmt === "DMY_SLASH") return `${m[3]}/${m[2]}/${m[1]}`;
+  if (fmt === "DMY_DASH") return `${m[3]}-${m[2]}-${m[1]}`;
+  return isoDate;
 }
 
 export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
@@ -68,31 +93,39 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
   const isDC = doc.type === "dc";
   const isInvoice = doc.type === "invoice";
 
-  const primaryColor = theme.primaryColor || bp.tableHeaderBg || "#1E293B";
-  const borderColor = bp.tableBorderColor || "#94A3B8";
-  const headerBg =
-    theme.primaryColor && theme.primaryColor !== bp.tableHeaderBg
-      ? theme.primaryColor
-      : bp.tableHeaderBg || primaryColor;
+  const primaryColor = theme.primaryColor || "#000000";
+  const borderColor = bp.tableBorderColor || "#000000";
+  const borderWidth = bp.tallFramedBodyBox || bp.hasSplitHeaderTable ? "1.5px" : "1px";
+
+  // Keep white header white unless user explicitly chose a non-black custom accent swatch
+  const userChangedAccent =
+    theme.primaryColor &&
+    theme.primaryColor !== "#000000" &&
+    theme.primaryColor !== bp.tableHeaderBg &&
+    !isWhiteHex(bp.tableHeaderBg);
+
+  const headerBg = userChangedAccent
+    ? theme.primaryColor
+    : bp.tableHeaderBg || "#FFFFFF";
   const headerTextColor = isDarkHex(headerBg)
     ? "#FFFFFF"
-    : bp.tableHeaderTextColor || "#0F172A";
+    : bp.tableHeaderTextColor || "#000000";
 
   const logoSrc = company.logoUrl || bp.logoDataUrl;
   const hasSeparateSpecCol = bp.columns.some((c) => c.role === "specification");
 
-  // Adapt columns cleanly if a non-DC template is viewed in DC tab
-  const effectiveColumns: DocxTableColumn[] = isDC && theme.targetDocType !== "dc"
-    ? bp.columns.filter(
-        (c) =>
-          c.role !== "unitPrice" &&
-          c.role !== "discount" &&
-          c.role !== "tax" &&
-          c.role !== "total"
-      )
-    : bp.columns;
+  // Adapt columns if a non-DC template is used as fallback for DC
+  const effectiveColumns: DocxTableColumn[] =
+    isDC && theme.targetDocType !== "dc"
+      ? bp.columns.filter(
+          (c) =>
+            c.role !== "unitPrice" &&
+            c.role !== "discount" &&
+            c.role !== "tax" &&
+            c.role !== "total"
+        )
+      : bp.columns;
 
-  // Adapt title if viewing a companion docType without its own dedicated uploaded template
   const matchesUploadedType =
     !theme.targetDocType ||
     theme.targetDocType === "all" ||
@@ -103,7 +136,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
     : isDC
     ? "DELIVERY CHALLAN"
     : isInvoice
-    ? "TAX INVOICE"
+    ? "INVOICE"
     : "QUOTATION";
 
   const displayBuyerHeading = matchesUploadedType
@@ -177,60 +210,272 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
 
   const fontStack =
     theme.fontFamily === "serif"
-      ? "Georgia, 'Times New Roman', Times, serif"
+      ? "Calibri, Georgia, 'Times New Roman', serif"
       : theme.fontFamily === "mono"
       ? "'Courier New', Consolas, monospace"
       : theme.fontFamily === "outfit"
-      ? "var(--font-outfit), sans-serif"
-      : "var(--font-inter), sans-serif";
-
-  const cellBorderCss =
-    bp.tableBorderStyle === "full-grid"
-      ? `1px solid ${borderColor}`
-      : undefined;
-  const rowBorderCss =
-    bp.tableBorderStyle === "horizontal"
-      ? `1px solid ${borderColor}`
-      : bp.tableBorderStyle === "minimal"
-      ? "1px solid #E2E8F0"
-      : undefined;
+      ? "var(--font-outfit), Calibri, sans-serif"
+      : "Calibri, var(--font-inter), Arial, sans-serif";
 
   const totalQty = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+  const hasAnyEnteredItem = items.some(
+    (it) =>
+      (it.description &&
+        it.description.trim() !== "" &&
+        it.description.trim() !== "Enter Item / Material Description") ||
+      it.unitPrice > 0
+  );
 
-  const renderTitleBlock = () => {
-    if (bp.titleStyle === "inline-right" && bp.headerLayout === "split") {
-      return null;
-    }
-
-    const alignClass =
-      bp.titleAlignment === "left"
-        ? "text-left"
-        : bp.titleAlignment === "right"
-        ? "text-right"
-        : "text-center";
-
-    if (bp.titleStyle === "banner") {
+  const renderEmbeddedImages = (
+    imgs?: DocxEmbeddedImage[],
+    defaultAlign?: "left" | "center" | "right"
+  ) => {
+    if (!imgs || imgs.length === 0) return null;
+    if (imgs.length >= 2) {
       return (
-        <div
-          className={`my-3.5 px-4 py-2 rounded-sm font-bold tracking-widest uppercase text-sm ${alignClass}`}
-          style={{
-            backgroundColor: primaryColor,
-            color: isDarkHex(primaryColor) ? "#FFFFFF" : "#0F172A",
-          }}
-        >
-          {displayHeading}
+        <div className="flex items-center justify-between gap-4 my-1.5 w-full">
+          {imgs.map((img, i) => (
+            <img
+              key={i}
+              src={img.dataUrl}
+              alt="Template Header Graphic"
+              style={{
+                maxWidth: img.widthPx ? `${Math.min(img.widthPx, 340)}px` : "48%",
+                maxHeight: "145px",
+              }}
+              className="h-auto object-contain"
+            />
+          ))}
         </div>
       );
     }
 
-    if (bp.titleStyle === "boxed") {
+    const single = imgs[0];
+    const align = single.align || defaultAlign || "center";
+    const isWide = single.isBanner || !single.widthPx || single.widthPx >= 240;
+
+    return (
+      <div
+        className={`my-1 w-full flex ${
+          align === "left"
+            ? "justify-start"
+            : align === "right"
+            ? "justify-end"
+            : "justify-center"
+        }`}
+      >
+        <img
+          src={single.dataUrl}
+          alt="Company Letterhead"
+          style={{
+            width: isWide
+              ? single.widthPx
+                ? `${Math.min(single.widthPx, 680)}px`
+                : "100%"
+              : single.widthPx
+              ? `${single.widthPx}px`
+              : "auto",
+            maxWidth: "100%",
+            maxHeight: "165px",
+          }}
+          className="h-auto object-contain"
+        />
+      </div>
+    );
+  };
+
+  const renderExactPreParagraph = (p: DocxRichParagraph) => {
+    if (p.role === "banner-only") {
       return (
-        <div className={`my-3.5 ${alignClass}`}>
-          <span
-            className="inline-block px-6 py-1.5 font-extrabold tracking-widest uppercase text-sm"
+        <div key={p.id} className="mb-2">
+          {renderEmbeddedImages(p.images, p.align)}
+        </div>
+      );
+    }
+
+    if (p.role === "ref-and-date") {
+      return (
+        <div key={p.id} className="my-2.5 space-y-1.5">
+          {renderEmbeddedImages(p.images, p.align)}
+          <div className="flex items-center justify-between gap-4 text-[12.5px] font-semibold text-slate-800">
+            <div>
+              <span>{p.refPrefix || "Ref. "}</span>
+              <span
+                contentEditable={isEditable}
+                suppressContentEditableWarning
+                onBlur={(e) =>
+                  handleUpdateRefNumber(e.currentTarget.textContent || "")
+                }
+                className="font-bold text-slate-900 editable-field"
+                title="Click to edit reference number"
+              >
+                {doc.docNumber}
+              </span>
+            </div>
+            <div>
+              <span>{p.datePrefix || "Date. "}</span>
+              <span className="font-semibold text-slate-900">
+                {formatDateForTemplate(doc.issueDate, p.dateFormat)}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (p.role === "date-only") {
+      return null; // Handled cleanly on the right of ref-and-date when paired
+    }
+
+    if (p.role === "recipient-line") {
+      const style: React.CSSProperties = {
+        paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
+        fontWeight: p.bold !== false ? 700 : 500,
+        textDecoration: p.underline ? "underline" : undefined,
+        textUnderlineOffset: p.underline ? "3px" : undefined,
+        fontSize: p.fontSizePt ? `${Math.min(14, Math.max(10.5, p.fontSizePt))}pt` : "11pt",
+        color: "#000000",
+      };
+
+      if (p.recipientField === "att") {
+        const hasPrefixAtt = /^att/i.test(p.text);
+        const prefix = hasPrefixAtt ? "ATT: " : "";
+        const val =
+          client.contactPerson ||
+          bp.extractedClient?.contactPerson ||
+          client.companyName ||
+          client.name ||
+          "Customer Name";
+        return (
+          <div key={p.id} className="mt-4 mb-1 leading-snug" style={style}>
+            {prefix}
+            <span
+              contentEditable={isEditable}
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                handleUpdateClient(
+                  client.contactPerson || bp.extractedClient?.contactPerson
+                    ? "contactPerson"
+                    : "companyName",
+                  e.currentTarget.textContent || ""
+                )
+              }
+              className="editable-field uppercase"
+            >
+              {val}
+            </span>
+          </div>
+        );
+      }
+
+      if (p.recipientField === "role") {
+        const roleVal =
+          client.designation ||
+          bp.extractedClient?.designation ||
+          client.address ||
+          "";
+        if (!roleVal && !isEditable) return null;
+        return (
+          <div key={p.id} className="my-1 leading-snug" style={style}>
+            <span
+              contentEditable={isEditable}
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                handleUpdateClient(
+                  "designation",
+                  e.currentTarget.textContent || ""
+                )
+              }
+              className="editable-field uppercase"
+            >
+              {roleVal || p.text}
+            </span>
+          </div>
+        );
+      }
+
+      if (p.recipientField === "company") {
+        const compVal =
+          client.companyName ||
+          client.name ||
+          bp.extractedClient?.companyName ||
+          p.text;
+        return (
+          <div key={p.id} className="my-1 mb-3 leading-snug" style={style}>
+            <span
+              contentEditable={isEditable}
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                handleUpdateClient(
+                  "companyName",
+                  e.currentTarget.textContent || ""
+                )
+              }
+              className="editable-field uppercase"
+            >
+              {compVal}
+            </span>
+          </div>
+        );
+      }
+
+      return (
+        <div key={p.id} className="my-0.5 leading-snug" style={style}>
+          {p.text}
+        </div>
+      );
+    }
+
+    if (p.role === "doc-title") {
+      const alignClass =
+        p.align === "left"
+          ? "text-left"
+          : p.align === "right"
+          ? "text-right"
+          : "text-center";
+
+      if (p.bgColor && !isWhiteHex(p.bgColor)) {
+        return (
+          <div
+            key={p.id}
+            className={`my-3.5 px-4 py-2 font-extrabold tracking-wider uppercase ${alignClass}`}
             style={{
-              border: `2px solid ${primaryColor}`,
+              backgroundColor: p.bgColor,
+              color: isDarkHex(p.bgColor) ? "#FFFFFF" : "#000000",
+              fontSize: p.fontSizePt ? `${Math.min(18, p.fontSizePt)}pt` : "14pt",
+            }}
+          >
+            {displayHeading}
+          </div>
+        );
+      }
+
+      if (p.hasBoxBorder) {
+        return (
+          <div key={p.id} className={`my-3.5 ${alignClass}`}>
+            <span
+              className="inline-block px-6 py-1 font-extrabold tracking-wider uppercase"
+              style={{
+                border: `2px solid ${primaryColor}`,
+                color: primaryColor,
+                fontSize: p.fontSizePt ? `${Math.min(18, p.fontSizePt)}pt` : "14pt",
+              }}
+            >
+              {displayHeading}
+            </span>
+          </div>
+        );
+      }
+
+      return (
+        <div key={p.id} className={`my-3.5 ${alignClass}`}>
+          <span
+            className="inline-block font-extrabold tracking-wide uppercase"
+            style={{
               color: primaryColor,
+              fontSize: p.fontSizePt ? `${Math.min(20, Math.max(14, p.fontSizePt))}pt` : "16pt",
+              borderBottom: p.underline !== false ? `2.5px solid ${primaryColor}` : undefined,
+              paddingBottom: "1px",
             }}
           >
             {displayHeading}
@@ -239,20 +484,603 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
       );
     }
 
+    // Static header/intro paragraph from .docx
     return (
-      <div className={`my-3.5 ${alignClass}`}>
-        <span
-          className="inline-block pb-1 px-3 font-extrabold tracking-widest uppercase text-base"
-          style={{
-            color: primaryColor,
-            borderBottom: `2px solid ${primaryColor}`,
-          }}
-        >
-          {displayHeading}
-        </span>
+      <div
+        key={p.id}
+        className={`my-1 ${
+          p.align === "center"
+            ? "text-center"
+            : p.align === "right"
+            ? "text-right"
+            : "text-left"
+        }`}
+        style={{
+          paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
+          fontWeight: p.bold ? 700 : 400,
+          fontStyle: p.italic ? "italic" : undefined,
+          textDecoration: p.underline ? "underline" : undefined,
+          fontSize: p.fontSizePt ? `${Math.min(18, p.fontSizePt)}pt` : "10.5pt",
+          color: p.textColor || "#0F172A",
+        }}
+      >
+        {renderEmbeddedImages(p.images, p.align)}
+        {p.text && <span>{p.text}</span>}
       </div>
     );
   };
+
+  const renderItemCellContent = (
+    item: InvoiceDocument["items"][number],
+    idx: number,
+    col: DocxTableColumn
+  ) => {
+    const isBlankStarterRow =
+      items.length === 1 &&
+      (!item.description.trim() ||
+        item.description.trim() === "Enter Item / Material Description") &&
+      item.unitPrice === 0;
+
+    const bodyCellAlign: "left" | "center" | "right" =
+      col.role === "description" ||
+      col.role === "specification" ||
+      col.role === "remarks" ||
+      col.role === "custom"
+        ? "left"
+        : col.role === "unitPrice" ||
+          col.role === "total" ||
+          col.role === "discount" ||
+          col.role === "tax"
+        ? "right"
+        : "center";
+
+    const verticalOnlyBorder: React.CSSProperties = bp.tallFramedBodyBox
+      ? {
+          textAlign: bodyCellAlign,
+          borderLeft: `${borderWidth} solid ${borderColor}`,
+          borderRight: `${borderWidth} solid ${borderColor}`,
+        }
+      : {
+          textAlign: bodyCellAlign,
+          border:
+            bp.tableBorderStyle === "full-grid"
+              ? `${borderWidth} solid ${borderColor}`
+              : undefined,
+        };
+
+    switch (col.role) {
+      case "serial":
+        return (
+          <td
+            key={col.id}
+            className="px-2.5 py-2 font-semibold text-slate-900 align-top"
+            style={verticalOnlyBorder}
+          >
+            {isBlankStarterRow ? (
+              <span className="no-print text-slate-300">1</span>
+            ) : (
+              item.serialNo || idx + 1
+            )}
+          </td>
+        );
+
+      case "itemCode":
+        return (
+          <td
+            key={col.id}
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) =>
+              handleUpdateItem(
+                idx,
+                "itemCode",
+                (e.currentTarget.textContent || "").trim()
+              )
+            }
+            className="px-2.5 py-2 font-mono text-[11px] text-slate-800 align-top editable-field"
+            style={verticalOnlyBorder}
+          >
+            {isBlankStarterRow ? "" : item.itemCode || `SN-00${idx + 1}`}
+          </td>
+        );
+
+      case "description":
+        return (
+          <td
+            key={col.id}
+            className="px-3 py-2 align-top"
+            style={verticalOnlyBorder}
+          >
+            <div
+              contentEditable={isEditable}
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                handleUpdateItem(
+                  idx,
+                  "description",
+                  (e.currentTarget.textContent || "").trim()
+                )
+              }
+              className={`font-semibold editable-field ${
+                isBlankStarterRow ? "text-slate-300 no-print" : "text-slate-900"
+              }`}
+            >
+              {isBlankStarterRow
+                ? "Click here, type in sidebar, or use AI to add items..."
+                : item.description}
+            </div>
+            {!isBlankStarterRow &&
+              !hasSeparateSpecCol &&
+              theme.showSpecifications &&
+              item.specification && (
+                <div
+                  contentEditable={isEditable}
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    handleUpdateItem(
+                      idx,
+                      "specification",
+                      (e.currentTarget.textContent || "").trim()
+                    )
+                  }
+                  className="text-[10.5px] text-slate-600 mt-0.5 editable-field"
+                >
+                  {item.specification}
+                </div>
+              )}
+          </td>
+        );
+
+      case "specification":
+        return (
+          <td
+            key={col.id}
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) =>
+              handleUpdateItem(
+                idx,
+                "specification",
+                (e.currentTarget.textContent || "").trim()
+              )
+            }
+            className="px-2.5 py-2 text-[11px] text-slate-700 align-top editable-field"
+            style={verticalOnlyBorder}
+          >
+            {isBlankStarterRow ? "" : item.specification || ""}
+          </td>
+        );
+
+      case "quantity":
+        return (
+          <td
+            key={col.id}
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) => {
+              const parsed = parseFloat(
+                (e.currentTarget.textContent || "").replace(/[^0-9.]/g, "")
+              );
+              if (!isNaN(parsed)) {
+                handleUpdateItem(idx, "quantity", parsed);
+              }
+            }}
+            className="px-2.5 py-2 font-semibold text-slate-900 align-top editable-field"
+            style={verticalOnlyBorder}
+          >
+            {isBlankStarterRow
+              ? ""
+              : `${item.quantity}${
+                  !effectiveColumns.some((c) => c.role === "unit") &&
+                  item.unit &&
+                  item.unit !== "pcs"
+                    ? ` ${item.unit}`
+                    : ""
+                }`}
+          </td>
+        );
+
+      case "unit":
+        return (
+          <td
+            key={col.id}
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) =>
+              handleUpdateItem(
+                idx,
+                "unit",
+                (e.currentTarget.textContent || "").trim() || "pcs"
+              )
+            }
+            className="px-2.5 py-2 text-slate-800 align-top editable-field"
+            style={verticalOnlyBorder}
+          >
+            {isBlankStarterRow ? "" : item.unit}
+          </td>
+        );
+
+      case "unitPrice":
+        return (
+          <td
+            key={col.id}
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) => {
+              const parsed = parseFloat(
+                (e.currentTarget.textContent || "").replace(/[^0-9.]/g, "")
+              );
+              if (!isNaN(parsed)) {
+                handleUpdateItem(idx, "unitPrice", parsed);
+              }
+            }}
+            className="px-1.5 py-2 font-mono text-[11px] whitespace-nowrap text-slate-900 align-top editable-field"
+            style={verticalOnlyBorder}
+          >
+            {isBlankStarterRow ? "" : formatCurrency(item.unitPrice, currency)}
+          </td>
+        );
+
+      case "discount":
+        return (
+          <td
+            key={col.id}
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) => {
+              const parsed = parseFloat(
+                (e.currentTarget.textContent || "").replace(/[^0-9.]/g, "")
+              );
+              handleUpdateItem(idx, "discountPercent", isNaN(parsed) ? 0 : parsed);
+            }}
+            className="px-1.5 py-2 font-mono text-[11px] whitespace-nowrap text-slate-700 align-top editable-field"
+            style={verticalOnlyBorder}
+          >
+            {!isBlankStarterRow && item.discountPercent
+              ? `${item.discountPercent}%`
+              : ""}
+          </td>
+        );
+
+      case "tax":
+        return (
+          <td
+            key={col.id}
+            className="px-1.5 py-2 font-mono text-[11px] whitespace-nowrap text-slate-700 align-top"
+            style={verticalOnlyBorder}
+          >
+            {!isBlankStarterRow && doc.taxes[0]?.rate
+              ? `${doc.taxes[0].rate}%`
+              : ""}
+          </td>
+        );
+
+      case "total":
+        return (
+          <td
+            key={col.id}
+            className="px-1.5 py-2 font-mono text-[11px] whitespace-nowrap font-bold text-slate-900 align-top"
+            style={verticalOnlyBorder}
+          >
+            {isBlankStarterRow ? "" : formatCurrency(item.total, currency)}
+          </td>
+        );
+
+      case "remarks":
+        return (
+          <td
+            key={col.id}
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) =>
+              handleUpdateItem(
+                idx,
+                "remarks",
+                (e.currentTarget.textContent || "").trim()
+              )
+            }
+            className="px-2.5 py-2 text-[11px] text-slate-800 align-top editable-field"
+            style={verticalOnlyBorder}
+          >
+            {isBlankStarterRow ? "" : item.remarks || ""}
+          </td>
+        );
+
+      default:
+        return (
+          <td
+            key={col.id}
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) =>
+              handleUpdateCustomCell(
+                idx,
+                col.id,
+                e.currentTarget.textContent || ""
+              )
+            }
+            className="px-2.5 py-2 text-[11px] text-slate-800 align-top editable-field"
+            style={verticalOnlyBorder}
+          >
+            {item.customFields?.[col.id] || col.defaultValue || ""}
+          </td>
+        );
+    }
+  };
+
+  const renderColGroup = () => (
+    <colgroup>
+      {effectiveColumns.map((col) => (
+        <col key={col.id} style={{ width: `${col.widthPercent}%` }} />
+      ))}
+    </colgroup>
+  );
+
+  const renderTableHeaderRow = () => (
+    <thead>
+      <tr
+        style={{
+          backgroundColor: headerBg,
+          color: headerTextColor,
+        }}
+      >
+        {effectiveColumns.map((col) => (
+          <th
+            key={col.id}
+            className="px-2.5 py-1.5 font-extrabold text-[11.5px] tracking-wide"
+            style={{
+              textAlign: col.align,
+              border:
+                bp.tableBorderStyle === "full-grid" || bp.hasSplitHeaderTable
+                  ? `${borderWidth} solid ${borderColor}`
+                  : undefined,
+              borderBottom:
+                bp.tableBorderStyle !== "full-grid" && !bp.hasSplitHeaderTable
+                  ? `2px solid ${primaryColor}`
+                  : `${borderWidth} solid ${borderColor}`,
+            }}
+          >
+            {col.headerText}
+          </th>
+        ))}
+      </tr>
+    </thead>
+  );
+
+  // Compute filler height so tall framed Word tables (like NEC!) keep full-height vertical dividers
+  const fillerHeightPx = bp.tallFramedBodyBox
+    ? Math.max(40, 230 - items.length * 34)
+    : 0;
+
+  const renderTableBodyRows = () => (
+    <tbody>
+      {items.map((item, idx) => {
+        const rowBg =
+          !bp.tallFramedBodyBox && bp.tableStripedRows && idx % 2 === 1
+            ? "#F8FAFC"
+            : "#FFFFFF";
+        const rowBorderBottom =
+          !bp.tallFramedBodyBox && bp.tableBorderStyle === "horizontal"
+            ? `1px solid ${borderColor}`
+            : !bp.tallFramedBodyBox && bp.tableBorderStyle === "minimal"
+            ? "1px solid #E2E8F0"
+            : undefined;
+
+        return (
+          <tr
+            key={item.id || idx}
+            style={{
+              backgroundColor: rowBg,
+              borderBottom: rowBorderBottom,
+            }}
+          >
+            {effectiveColumns.map((col) =>
+              renderItemCellContent(item, idx, col)
+            )}
+          </tr>
+        );
+      })}
+
+      {fillerHeightPx > 0 && (
+        <tr style={{ height: `${fillerHeightPx}px` }}>
+          {effectiveColumns.map((col) => (
+            <td
+              key={`filler_${col.id}`}
+              style={{
+                borderLeft: `${borderWidth} solid ${borderColor}`,
+                borderRight: `${borderWidth} solid ${borderColor}`,
+                borderBottom: `${borderWidth} solid ${borderColor}`,
+              }}
+            />
+          ))}
+        </tr>
+      )}
+    </tbody>
+  );
+
+  const renderMetadataTableIfApplicable = () => {
+    if (bp.preserveExactFlow && !bp.hasPreMetaTable) return null;
+
+    if (bp.metaLayout === "boxed-table") {
+      return (
+        <table
+          className="w-full text-xs mb-4"
+          style={{
+            borderCollapse: "collapse",
+            border: `1px solid ${borderColor}`,
+          }}
+        >
+          <tbody>
+            <tr>
+              <td
+                className="p-3 align-top w-[55%]"
+                style={{ borderRight: `1px solid ${borderColor}` }}
+              >
+                <div
+                  className="text-[10.5px] font-bold uppercase tracking-wider mb-1"
+                  style={{ color: primaryColor }}
+                >
+                  {displayBuyerHeading}
+                </div>
+                <div
+                  contentEditable={isEditable}
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    handleUpdateClient(
+                      "companyName",
+                      e.currentTarget.textContent || ""
+                    )
+                  }
+                  className="font-bold text-sm text-slate-900 editable-field"
+                >
+                  {client.companyName || client.name || "Customer Name"}
+                </div>
+                {client.contactPerson && (
+                  <div className="text-[11px] text-slate-700 mt-0.5">
+                    Attn: {client.contactPerson}
+                  </div>
+                )}
+                {client.address && (
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    {client.address}
+                  </div>
+                )}
+              </td>
+
+              <td className="p-3 align-top w-[45%]">
+                <table className="w-full text-[11.5px]">
+                  <tbody>
+                    <tr>
+                      <td className="py-0.5 font-semibold text-slate-600">
+                        {displayDocNoLabel}
+                      </td>
+                      <td className="py-0.5 text-right font-mono font-bold text-slate-900">
+                        <span
+                          contentEditable={isEditable}
+                          suppressContentEditableWarning
+                          onBlur={(e) =>
+                            handleUpdateRefNumber(
+                              e.currentTarget.textContent || ""
+                            )
+                          }
+                          className="editable-field"
+                        >
+                          {doc.docNumber}
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-0.5 font-semibold text-slate-600">
+                        {bp.dateLabel}
+                      </td>
+                      <td className="py-0.5 text-right font-mono text-slate-800">
+                        {doc.issueDate}
+                      </td>
+                    </tr>
+                    {(doc.poNumber || doc.referenceNo) && (
+                      <tr>
+                        <td className="py-0.5 font-semibold text-slate-600">
+                          {bp.poLabel}
+                        </td>
+                        <td className="py-0.5 text-right font-mono text-slate-800">
+                          {doc.poNumber || doc.referenceNo}
+                        </td>
+                      </tr>
+                    )}
+                    {!isDC && (isInvoice ? doc.dueDate : doc.validUntil) && (
+                      <tr>
+                        <td className="py-0.5 font-semibold text-slate-600">
+                          {isInvoice ? "Due Date:" : "Valid Until:"}
+                        </td>
+                        <td className="py-0.5 text-right font-mono text-slate-800">
+                          {isInvoice ? doc.dueDate : doc.validUntil}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      );
+    }
+
+    return (
+      <div className="grid grid-cols-12 gap-4 my-4 text-xs">
+        <div className="col-span-7 space-y-0.5">
+          <div
+            className="text-[10.5px] font-bold uppercase tracking-wider"
+            style={{ color: primaryColor }}
+          >
+            {displayBuyerHeading}
+          </div>
+          <div
+            contentEditable={isEditable}
+            suppressContentEditableWarning
+            onBlur={(e) =>
+              handleUpdateClient(
+                "companyName",
+                e.currentTarget.textContent || ""
+              )
+            }
+            className="font-bold text-sm text-slate-900 editable-field"
+          >
+            {client.companyName || client.name || "Customer Name"}
+          </div>
+          {client.contactPerson && (
+            <p className="text-[11px] text-slate-700">
+              Attn: {client.contactPerson}
+            </p>
+          )}
+          {client.address && (
+            <p className="text-[11px] text-slate-600">{client.address}</p>
+          )}
+        </div>
+
+        <div className="col-span-5 space-y-1 text-[11.5px]">
+          <div className="flex justify-between gap-2">
+            <span className="font-semibold text-slate-600">
+              {displayDocNoLabel}
+            </span>
+            <span
+              contentEditable={isEditable}
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                handleUpdateRefNumber(e.currentTarget.textContent || "")
+              }
+              className="font-mono font-bold text-slate-900 editable-field"
+            >
+              {doc.docNumber}
+            </span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="font-semibold text-slate-600">{bp.dateLabel}</span>
+            <span className="font-mono text-slate-800">{doc.issueDate}</span>
+          </div>
+          {!isDC && (isInvoice ? doc.dueDate : doc.validUntil) && (
+            <div className="flex justify-between gap-2">
+              <span className="font-semibold text-slate-600">
+                {isInvoice ? "Due Date:" : "Valid Until:"}
+              </span>
+              <span className="font-mono text-slate-800">
+                {isInvoice ? doc.dueDate : doc.validUntil}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const hasDocTitleInPreFlow = Boolean(
+    bp.preTableParagraphs?.some((p) => p.role === "doc-title")
+  );
+  const lastColWidth =
+    effectiveColumns[effectiveColumns.length - 1]?.widthPercent || 18;
+  const effectiveTotalsStyle =
+    bp.totalsStyle || (bp.totalsInTable ? "in-table" : "summary-box");
+  const activeTaxes = doc.taxes.filter((t) => Number(t.rate) > 0);
 
   return (
     <div
@@ -261,882 +1089,392 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
       style={{ fontFamily: fontStack }}
     >
       <div>
-        {/* 1. PRESERVED WORD HEADER / LETTERHEAD */}
-        {bp.headerLayout === "banner" ? (
-          <div
-            className="p-5 rounded-sm mb-3 flex items-center justify-between gap-4"
-            style={{
-              backgroundColor: primaryColor,
-              color: isDarkHex(primaryColor) ? "#FFFFFF" : "#0F172A",
-            }}
-          >
-            <div className="flex items-center gap-3.5">
-              {theme.showLogo && logoSrc && (
-                <img
-                  src={logoSrc}
-                  alt={company.name}
-                  className="h-12 w-auto object-contain bg-white/95 p-1 rounded"
-                />
-              )}
-              <div>
-                <h2
-                  contentEditable={isEditable}
-                  suppressContentEditableWarning
-                  onBlur={(e) =>
-                    handleUpdateCompany("name", e.currentTarget.textContent || "")
-                  }
-                  className="text-xl font-bold tracking-tight editable-field"
-                >
-                  {company.name}
-                </h2>
-                {company.tagline && (
-                  <p className="text-[11px] opacity-90">{company.tagline}</p>
-                )}
-              </div>
-            </div>
-            <div className="text-right text-[11px] space-y-0.5 opacity-95">
-              {company.address && <p>{company.address}</p>}
-              <p>
-                {[company.phone, company.email].filter(Boolean).join(" • ")}
-              </p>
-              {company.ntnNumber && (
-                <p className="font-mono font-semibold">NTN: {company.ntnNumber}</p>
-              )}
-            </div>
-          </div>
-        ) : bp.headerLayout === "center" ? (
-          <div
-            className="text-center pb-3.5 border-b-2 space-y-1"
-            style={{ borderColor: primaryColor }}
-          >
-            {theme.showLogo && logoSrc && (
-              <img
-                src={logoSrc}
-                alt={company.name}
-                className="h-13 w-auto object-contain mx-auto mb-1.5"
-              />
-            )}
-            <h2
-              contentEditable={isEditable}
-              suppressContentEditableWarning
-              onBlur={(e) =>
-                handleUpdateCompany("name", e.currentTarget.textContent || "")
-              }
-              className="text-2xl font-extrabold tracking-tight editable-field"
-              style={{ color: primaryColor }}
-            >
-              {company.name}
-            </h2>
-            {company.tagline && (
-              <p className="text-xs font-medium text-slate-600">
-                {company.tagline}
-              </p>
-            )}
-            <p className="text-[11px] text-slate-600">
-              {[company.address, company.phone, company.email]
-                .filter(Boolean)
-                .join("  |  ")}
-            </p>
-            {(company.ntnNumber || company.strnNumber) && (
-              <p className="text-[11px] font-mono font-semibold text-slate-700">
-                {[
-                  company.ntnNumber ? `NTN: ${company.ntnNumber}` : "",
-                  company.strnNumber ? `STRN: ${company.strnNumber}` : "",
-                ]
-                  .filter(Boolean)
-                  .join("   •   ")}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div
-            className="pb-3.5 border-b-2 flex items-start justify-between gap-4"
-            style={{ borderColor: primaryColor }}
-          >
-            <div className="flex items-start gap-3 max-w-[62%]">
-              {theme.showLogo && logoSrc ? (
-                <img
-                  src={logoSrc}
-                  alt={company.name}
-                  className="h-13 w-auto object-contain shrink-0"
-                />
-              ) : theme.showLogo ? (
-                <div
-                  className="w-11 h-11 rounded-lg flex items-center justify-center font-bold text-lg shrink-0"
+        {/* 1. HEADER & PRE-TABLE SECTION */}
+        {bp.preserveExactFlow && bp.preTableParagraphs ? (
+          <div>
+            {bp.preTableParagraphs.map((p) => renderExactPreParagraph(p))}
+            {!hasDocTitleInPreFlow && (
+              <div className="my-3.5 text-center">
+                <span
+                  className="inline-block font-extrabold uppercase tracking-wide text-lg"
                   style={{
-                    backgroundColor: primaryColor,
-                    color: isDarkHex(primaryColor) ? "#FFFFFF" : "#0F172A",
+                    color: primaryColor,
+                    borderBottom: `2.5px solid ${primaryColor}`,
                   }}
                 >
-                  {(company.name || "C").charAt(0)}
-                </div>
-              ) : null}
-              <div className="space-y-0.5">
+                  {displayHeading}
+                </span>
+              </div>
+            )}
+            {renderMetadataTableIfApplicable()}
+          </div>
+        ) : (
+          <>
+            {/* Structured Corporate Letterhead */}
+            {bp.headerLayout === "center" ? (
+              <div
+                className="text-center pb-3.5 border-b-2 space-y-1"
+                style={{ borderColor: primaryColor }}
+              >
+                {theme.showLogo && logoSrc && (
+                  <img
+                    src={logoSrc}
+                    alt={company.name}
+                    className="max-h-20 w-auto object-contain mx-auto mb-1.5"
+                  />
+                )}
                 <h2
                   contentEditable={isEditable}
                   suppressContentEditableWarning
                   onBlur={(e) =>
-                    handleUpdateCompany("name", e.currentTarget.textContent || "")
+                    handleUpdateCompany(
+                      "name",
+                      e.currentTarget.textContent || ""
+                    )
                   }
-                  className="text-xl font-extrabold tracking-tight text-slate-900 editable-field"
+                  className="text-2xl font-extrabold tracking-tight editable-field"
+                  style={{ color: primaryColor }}
                 >
                   {company.name}
                 </h2>
                 {company.tagline && (
-                  <p className="text-[11px] font-medium text-slate-600">
+                  <p className="text-xs font-medium text-slate-600">
                     {company.tagline}
                   </p>
                 )}
-                {company.address && (
-                  <p className="text-[11px] text-slate-600">{company.address}</p>
-                )}
                 <p className="text-[11px] text-slate-600">
-                  {[company.phone, company.email].filter(Boolean).join("  •  ")}
+                  {[company.address, company.phone, company.email]
+                    .filter(Boolean)
+                    .join("  |  ")}
                 </p>
+                {company.ntnNumber && (
+                  <p className="text-[11px] font-mono font-semibold text-slate-700">
+                    NTN: {company.ntnNumber}
+                  </p>
+                )}
               </div>
-            </div>
-
-            <div className="text-right space-y-1">
-              {bp.titleStyle === "inline-right" && (
-                <h1
-                  className="text-xl font-black uppercase tracking-wider"
-                  style={{ color: primaryColor }}
-                >
-                  {displayHeading}
-                </h1>
-              )}
-              {company.ntnNumber && (
-                <p className="text-[11px] font-mono font-semibold text-slate-700">
-                  NTN: {company.ntnNumber}
-                </p>
-              )}
-              {company.strnNumber && (
-                <p className="text-[11px] font-mono font-semibold text-slate-700">
-                  STRN: {company.strnNumber}
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* 2. PRESERVED HEADING TITLE */}
-        {renderTitleBlock()}
-
-        {/* 3. PRESERVED CUSTOMER & DOCUMENT METADATA LAYOUT */}
-        {bp.metaLayout === "boxed-table" ? (
-          <table
-            className="w-full text-xs mb-4"
-            style={{
-              borderCollapse: "collapse",
-              border: `1px solid ${borderColor}`,
-            }}
-          >
-            <tbody>
-              <tr>
-                <td
-                  className="p-3 align-top w-[55%]"
-                  style={{ borderRight: `1px solid ${borderColor}` }}
-                >
-                  <div
-                    className="text-[10.5px] font-bold uppercase tracking-wider mb-1"
-                    style={{ color: primaryColor }}
-                  >
-                    {displayBuyerHeading}
-                  </div>
-                  <div
-                    contentEditable={isEditable}
-                    suppressContentEditableWarning
-                    onBlur={(e) =>
-                      handleUpdateClient(
-                        "companyName",
-                        e.currentTarget.textContent || ""
-                      )
-                    }
-                    className="font-bold text-sm text-slate-900 editable-field"
-                  >
-                    {client.companyName || client.name || "Customer Name"}
-                  </div>
-                  {client.contactPerson && (
-                    <div className="text-[11px] text-slate-700 mt-0.5">
-                      Attn:{" "}
-                      <span
-                        contentEditable={isEditable}
-                        suppressContentEditableWarning
-                        onBlur={(e) =>
-                          handleUpdateClient(
-                            "contactPerson",
-                            e.currentTarget.textContent || ""
-                          )
-                        }
-                        className="editable-field"
-                      >
-                        {client.contactPerson}
-                      </span>
-                    </div>
+            ) : (
+              <div
+                className="pb-3.5 border-b-2 flex items-start justify-between gap-4"
+                style={{ borderColor: primaryColor }}
+              >
+                <div className="flex items-start gap-3 max-w-[65%]">
+                  {theme.showLogo && logoSrc && (
+                    <img
+                      src={logoSrc}
+                      alt={company.name}
+                      className="max-h-16 w-auto object-contain shrink-0"
+                    />
                   )}
-                  {(isDC
-                    ? deliveryDetails?.deliveryAddress || client.address
-                    : client.address) && (
-                    <div
+                  <div className="space-y-0.5">
+                    <h2
                       contentEditable={isEditable}
                       suppressContentEditableWarning
                       onBlur={(e) =>
-                        handleUpdateClient(
-                          "address",
+                        handleUpdateCompany(
+                          "name",
                           e.currentTarget.textContent || ""
                         )
                       }
-                      className="text-[11px] text-slate-600 mt-0.5 editable-field"
+                      className="text-xl font-extrabold tracking-tight text-slate-900 editable-field"
                     >
-                      {isDC
-                        ? deliveryDetails?.deliveryAddress || client.address
-                        : client.address}
-                    </div>
-                  )}
-                  <div className="text-[11px] text-slate-600 mt-1 flex flex-wrap gap-x-3">
-                    {client.phone && <span>Tel: {client.phone}</span>}
-                    {client.ntnNumber && (
-                      <span className="font-mono">NTN: {client.ntnNumber}</span>
+                      {company.name}
+                    </h2>
+                    {company.tagline && (
+                      <p className="text-[11px] font-medium text-slate-600">
+                        {company.tagline}
+                      </p>
                     )}
+                    {company.address && (
+                      <p className="text-[11px] text-slate-600">
+                        {company.address}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-600">
+                      {[company.phone, company.email]
+                        .filter(Boolean)
+                        .join("  •  ")}
+                    </p>
                   </div>
-                </td>
+                </div>
+                <div className="text-right space-y-1">
+                  {bp.titleStyle === "inline-right" && (
+                    <h1
+                      className="text-xl font-black uppercase tracking-wider"
+                      style={{ color: primaryColor }}
+                    >
+                      {displayHeading}
+                    </h1>
+                  )}
+                  {company.ntnNumber && (
+                    <p className="text-[11px] font-mono font-semibold text-slate-700">
+                      NTN: {company.ntnNumber}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
-                <td className="p-3 align-top w-[45%]">
-                  <table className="w-full text-[11.5px]">
-                    <tbody>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-600">
-                          {displayDocNoLabel}
-                        </td>
-                        <td className="py-0.5 text-right font-mono font-bold text-slate-900">
-                          <span
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) =>
-                              handleUpdateRefNumber(
-                                e.currentTarget.textContent || ""
-                              )
-                            }
-                            className="editable-field"
-                            title="Click to edit reference number"
-                          >
-                            {doc.docNumber}
-                          </span>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-600">
-                          {bp.dateLabel}
-                        </td>
-                        <td className="py-0.5 text-right font-mono text-slate-800">
-                          {isDC
-                            ? deliveryDetails?.deliveryDate || doc.issueDate
-                            : doc.issueDate}
-                        </td>
-                      </tr>
-                      {(doc.poNumber || doc.referenceNo) && (
-                        <tr>
-                          <td className="py-0.5 font-semibold text-slate-600">
-                            {bp.poLabel}
-                          </td>
-                          <td className="py-0.5 text-right font-mono text-slate-800">
-                            {doc.poNumber || doc.referenceNo}
-                          </td>
-                        </tr>
-                      )}
-                      {isDC ? (
-                        <>
-                          {deliveryDetails?.dispatchThrough && (
-                            <tr>
-                              <td className="py-0.5 font-semibold text-slate-600">
-                                Dispatch Via:
-                              </td>
-                              <td className="py-0.5 text-right text-slate-800">
-                                {deliveryDetails.dispatchThrough}
-                              </td>
-                            </tr>
-                          )}
-                          {deliveryDetails?.vehicleNo && (
-                            <tr>
-                              <td className="py-0.5 font-semibold text-slate-600">
-                                Vehicle #:
-                              </td>
-                              <td className="py-0.5 text-right font-mono text-slate-800">
-                                {deliveryDetails.vehicleNo}
-                              </td>
-                            </tr>
-                          )}
-                        </>
-                      ) : (
-                        (isInvoice ? doc.dueDate : doc.validUntil) && (
-                          <tr>
-                            <td className="py-0.5 font-semibold text-slate-600">
-                              {isInvoice ? "Due Date:" : "Valid Until:"}
-                            </td>
-                            <td className="py-0.5 text-right font-mono text-slate-800">
-                              {isInvoice ? doc.dueDate : doc.validUntil}
-                            </td>
-                          </tr>
-                        )
-                      )}
-                    </tbody>
-                  </table>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        ) : (
-          <div className="grid grid-cols-12 gap-4 my-4 text-xs">
-            <div className="col-span-7 space-y-0.5">
+            {/* Structured Heading */}
+            {bp.titleStyle !== "inline-right" && (
               <div
-                className="text-[10.5px] font-bold uppercase tracking-wider"
-                style={{ color: primaryColor }}
+                className={`my-3.5 ${
+                  bp.titleAlignment === "left"
+                    ? "text-left"
+                    : bp.titleAlignment === "right"
+                    ? "text-right"
+                    : "text-center"
+                }`}
               >
-                {displayBuyerHeading}
+                {bp.titleStyle === "banner" ? (
+                  <div
+                    className="px-4 py-2 font-bold tracking-widest uppercase text-sm"
+                    style={{
+                      backgroundColor: primaryColor,
+                      color: isDarkHex(primaryColor) ? "#FFFFFF" : "#000000",
+                    }}
+                  >
+                    {displayHeading}
+                  </div>
+                ) : bp.titleStyle === "boxed" ? (
+                  <span
+                    className="inline-block px-6 py-1.5 font-extrabold tracking-widest uppercase text-sm"
+                    style={{
+                      border: `2px solid ${primaryColor}`,
+                      color: primaryColor,
+                    }}
+                  >
+                    {displayHeading}
+                  </span>
+                ) : (
+                  <span
+                    className="inline-block pb-1 px-2 font-extrabold tracking-wider uppercase text-base"
+                    style={{
+                      color: primaryColor,
+                      borderBottom: `2px solid ${primaryColor}`,
+                    }}
+                  >
+                    {displayHeading}
+                  </span>
+                )}
               </div>
-              <div
-                contentEditable={isEditable}
-                suppressContentEditableWarning
-                onBlur={(e) =>
-                  handleUpdateClient(
-                    "companyName",
-                    e.currentTarget.textContent || ""
-                  )
-                }
-                className="font-bold text-sm text-slate-900 editable-field"
-              >
-                {client.companyName || client.name || "Customer Name"}
-              </div>
-              {client.contactPerson && (
-                <p className="text-[11px] text-slate-700">
-                  Attn: {client.contactPerson}
-                </p>
-              )}
-              {client.address && (
-                <p className="text-[11px] text-slate-600">{client.address}</p>
-              )}
-              <p className="text-[11px] text-slate-600">
-                {[
-                  client.phone ? `Tel: ${client.phone}` : "",
-                  client.ntnNumber ? `NTN: ${client.ntnNumber}` : "",
-                ]
-                  .filter(Boolean)
-                  .join("  •  ")}
-              </p>
-            </div>
+            )}
 
-            <div className="col-span-5 space-y-1 text-[11.5px]">
-              <div className="flex justify-between gap-2">
-                <span className="font-semibold text-slate-600">
-                  {displayDocNoLabel}
-                </span>
-                <span
-                  contentEditable={isEditable}
-                  suppressContentEditableWarning
-                  onBlur={(e) =>
-                    handleUpdateRefNumber(e.currentTarget.textContent || "")
-                  }
-                  className="font-mono font-bold text-slate-900 editable-field"
-                >
-                  {doc.docNumber}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="font-semibold text-slate-600">
-                  {bp.dateLabel}
-                </span>
-                <span className="font-mono text-slate-800">{doc.issueDate}</span>
-              </div>
-              {(doc.poNumber || doc.referenceNo) && (
-                <div className="flex justify-between gap-2">
-                  <span className="font-semibold text-slate-600">
-                    {bp.poLabel}
-                  </span>
-                  <span className="font-mono text-slate-800">
-                    {doc.poNumber || doc.referenceNo}
-                  </span>
-                </div>
-              )}
-              {!isDC && (isInvoice ? doc.dueDate : doc.validUntil) && (
-                <div className="flex justify-between gap-2">
-                  <span className="font-semibold text-slate-600">
-                    {isInvoice ? "Due Date:" : "Valid Until:"}
-                  </span>
-                  <span className="font-mono text-slate-800">
-                    {isInvoice ? doc.dueDate : doc.validUntil}
-                  </span>
-                </div>
-              )}
-              {isDC && deliveryDetails?.vehicleNo && (
-                <div className="flex justify-between gap-2">
-                  <span className="font-semibold text-slate-600">Vehicle #:</span>
-                  <span className="font-mono text-slate-800">
-                    {deliveryDetails.vehicleNo}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
+            {renderMetadataTableIfApplicable()}
+          </>
         )}
 
-        {/* 4. PRESERVED WORD LINE-ITEMS TABLE (Exact Columns, Headers, Widths, Borders & Shading) */}
-        <table
-          className="w-full text-xs mb-4"
-          style={{
-            borderCollapse: "collapse",
-            border:
-              bp.tableBorderStyle === "full-grid"
-                ? `1px solid ${borderColor}`
-                : undefined,
-          }}
-        >
-          <colgroup>
-            {effectiveColumns.map((col) => (
-              <col key={col.id} style={{ width: `${col.widthPercent}%` }} />
-            ))}
-          </colgroup>
-          <thead>
-            <tr
+        {/* 2. PRESERVED WORD LINE-ITEMS TABLE (Split Header + Tall Framed Box OR Combined Table) */}
+        {bp.hasSplitHeaderTable ? (
+          <div className="my-2">
+            {/* Separate Framed Header Bar */}
+            <table
+              className="w-full text-xs"
               style={{
-                backgroundColor: headerBg,
-                color: headerTextColor,
+                borderCollapse: "collapse",
+                border: `${borderWidth} solid ${borderColor}`,
               }}
             >
-              {effectiveColumns.map((col) => (
-                <th
-                  key={col.id}
-                  className="px-2.5 py-2 font-bold text-[11px] tracking-wide"
-                  style={{
-                    textAlign: col.align,
-                    border: cellBorderCss,
-                    borderBottom:
-                      bp.tableBorderStyle !== "full-grid"
-                        ? `2px solid ${primaryColor}`
-                        : cellBorderCss,
-                  }}
-                >
-                  {col.headerText}
-                </th>
-              ))}
-            </tr>
-          </thead>
+              {renderColGroup()}
+              {renderTableHeaderRow()}
+            </table>
 
-          <tbody>
-            {items.map((item, idx) => {
-              const rowBg =
-                bp.tableStripedRows && idx % 2 === 1 ? "#F8FAFC" : "#FFFFFF";
+            {/* Exact Word Gap Between Header Bar and Tall Body Box */}
+            <div className="h-2.5" />
 
-              return (
-                <tr
-                  key={item.id || idx}
-                  style={{
-                    backgroundColor: rowBg,
-                    borderBottom: rowBorderCss,
-                  }}
-                >
-                  {effectiveColumns.map((col) => {
-                    const commonStyle: React.CSSProperties = {
-                      textAlign: col.align,
-                      border: cellBorderCss,
-                    };
+            {/* Separate Tall Framed Body Box */}
+            <table
+              className="w-full text-xs"
+              style={{
+                borderCollapse: "collapse",
+                border: `${borderWidth} solid ${borderColor}`,
+              }}
+            >
+              {renderColGroup()}
+              {renderTableBodyRows()}
+            </table>
+          </div>
+        ) : (
+          <table
+            className="w-full text-xs mb-3"
+            style={{
+              borderCollapse: "collapse",
+              border:
+                bp.tableBorderStyle === "full-grid" || bp.tallFramedBodyBox
+                  ? `${borderWidth} solid ${borderColor}`
+                  : undefined,
+            }}
+          >
+            {renderColGroup()}
+            {renderTableHeaderRow()}
+            {renderTableBodyRows()}
 
-                    switch (col.role) {
-                      case "serial":
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-2.5 py-2 font-mono text-slate-700 align-top"
-                            style={commonStyle}
-                          >
-                            {item.serialNo || idx + 1}
-                          </td>
-                        );
+            {!isDC &&
+              effectiveTotalsStyle === "in-table" &&
+              effectiveColumns.length >= 2 && (
+                <tfoot>
+                  <tr>
+                    <td
+                      colSpan={effectiveColumns.length - 1}
+                      className="px-3 py-1.5 text-right font-semibold text-slate-700"
+                      style={{ border: `1px solid ${borderColor}` }}
+                    >
+                      {bp.subtotalLabel}:
+                    </td>
+                    <td
+                      className="px-2.5 py-1.5 text-right font-mono font-semibold text-slate-900"
+                      style={{ border: `1px solid ${borderColor}` }}
+                    >
+                      {formatCurrency(doc.subtotal, currency)}
+                    </td>
+                  </tr>
 
-                      case "itemCode":
-                        return (
-                          <td
-                            key={col.id}
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) =>
-                              handleUpdateItem(
-                                idx,
-                                "itemCode",
-                                (e.currentTarget.textContent || "").trim()
-                              )
-                            }
-                            className="px-2.5 py-2 font-mono text-[11px] text-slate-700 align-top editable-field"
-                            style={commonStyle}
-                          >
-                            {item.itemCode || `SN-00${idx + 1}`}
-                          </td>
-                        );
+                  {(doc.overallDiscountAmount ?? 0) > 0 && (
+                    <tr>
+                      <td
+                        colSpan={effectiveColumns.length - 1}
+                        className="px-3 py-1.5 text-right font-semibold text-slate-700"
+                        style={{ border: `1px solid ${borderColor}` }}
+                      >
+                        {bp.discountLabel}:
+                      </td>
+                      <td
+                        className="px-2.5 py-1.5 text-right font-mono text-rose-700"
+                        style={{ border: `1px solid ${borderColor}` }}
+                      >
+                        -{formatCurrency(doc.overallDiscountAmount || 0, currency)}
+                      </td>
+                    </tr>
+                  )}
 
-                      case "description":
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-2.5 py-2 align-top"
-                            style={commonStyle}
-                          >
-                            <div
-                              contentEditable={isEditable}
-                              suppressContentEditableWarning
-                              onBlur={(e) =>
-                                handleUpdateItem(
-                                  idx,
-                                  "description",
-                                  (e.currentTarget.textContent || "").trim()
-                                )
-                              }
-                              className="font-semibold text-slate-900 editable-field"
-                            >
-                              {item.description}
-                            </div>
-                            {!hasSeparateSpecCol &&
-                              theme.showSpecifications &&
-                              item.specification && (
-                                <div
-                                  contentEditable={isEditable}
-                                  suppressContentEditableWarning
-                                  onBlur={(e) =>
-                                    handleUpdateItem(
-                                      idx,
-                                      "specification",
-                                      (e.currentTarget.textContent || "").trim()
-                                    )
-                                  }
-                                  className="text-[10.5px] text-slate-500 mt-0.5 editable-field"
-                                >
-                                  {item.specification}
-                                </div>
-                              )}
-                          </td>
-                        );
+                  {activeTaxes.map((tx) => (
+                    <tr key={tx.id}>
+                      <td
+                        colSpan={effectiveColumns.length - 1}
+                        className="px-3 py-1.5 text-right font-semibold text-slate-700"
+                        style={{ border: `1px solid ${borderColor}` }}
+                      >
+                        {tx.name} ({tx.rate}%):
+                      </td>
+                      <td
+                        className="px-2.5 py-1.5 text-right font-mono text-slate-800"
+                        style={{ border: `1px solid ${borderColor}` }}
+                      >
+                        {formatCurrency(tx.amount, currency)}
+                      </td>
+                    </tr>
+                  ))}
 
-                      case "specification":
-                        return (
-                          <td
-                            key={col.id}
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) =>
-                              handleUpdateItem(
-                                idx,
-                                "specification",
-                                (e.currentTarget.textContent || "").trim()
-                              )
-                            }
-                            className="px-2.5 py-2 text-[11px] text-slate-600 align-top editable-field"
-                            style={commonStyle}
-                          >
-                            {item.specification || "-"}
-                          </td>
-                        );
-
-                      case "quantity":
-                        return (
-                          <td
-                            key={col.id}
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) => {
-                              const parsed = parseFloat(
-                                (e.currentTarget.textContent || "").replace(
-                                  /[^0-9.]/g,
-                                  ""
-                                )
-                              );
-                              if (!isNaN(parsed)) {
-                                handleUpdateItem(idx, "quantity", parsed);
-                              }
-                            }}
-                            className="px-2.5 py-2 font-mono font-semibold text-slate-900 align-top editable-field"
-                            style={commonStyle}
-                          >
-                            {item.quantity}
-                            {!effectiveColumns.some((c) => c.role === "unit") &&
-                            item.unit
-                              ? ` ${item.unit}`
-                              : ""}
-                          </td>
-                        );
-
-                      case "unit":
-                        return (
-                          <td
-                            key={col.id}
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) =>
-                              handleUpdateItem(
-                                idx,
-                                "unit",
-                                (e.currentTarget.textContent || "").trim() || "pcs"
-                              )
-                            }
-                            className="px-2.5 py-2 text-slate-700 align-top editable-field"
-                            style={commonStyle}
-                          >
-                            {item.unit}
-                          </td>
-                        );
-
-                      case "unitPrice":
-                        return (
-                          <td
-                            key={col.id}
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) => {
-                              const parsed = parseFloat(
-                                (e.currentTarget.textContent || "").replace(
-                                  /[^0-9.]/g,
-                                  ""
-                                )
-                              );
-                              if (!isNaN(parsed)) {
-                                handleUpdateItem(idx, "unitPrice", parsed);
-                              }
-                            }}
-                            className="px-2.5 py-2 font-mono text-slate-800 align-top editable-field"
-                            style={commonStyle}
-                          >
-                            {formatCurrency(item.unitPrice, currency)}
-                          </td>
-                        );
-
-                      case "discount":
-                        return (
-                          <td
-                            key={col.id}
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) => {
-                              const parsed = parseFloat(
-                                (e.currentTarget.textContent || "").replace(
-                                  /[^0-9.]/g,
-                                  ""
-                                )
-                              );
-                              handleUpdateItem(
-                                idx,
-                                "discountPercent",
-                                isNaN(parsed) ? 0 : parsed
-                              );
-                            }}
-                            className="px-2.5 py-2 font-mono text-slate-600 align-top editable-field"
-                            style={commonStyle}
-                          >
-                            {item.discountPercent ? `${item.discountPercent}%` : "-"}
-                          </td>
-                        );
-
-                      case "tax":
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-2.5 py-2 font-mono text-slate-600 align-top"
-                            style={commonStyle}
-                          >
-                            {doc.taxes[0]?.rate
-                              ? `${doc.taxes[0].rate}%`
-                              : item.taxPercent
-                              ? `${item.taxPercent}%`
-                              : "-"}
-                          </td>
-                        );
-
-                      case "total":
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-2.5 py-2 font-mono font-bold text-slate-900 align-top"
-                            style={commonStyle}
-                          >
-                            {formatCurrency(item.total, currency)}
-                          </td>
-                        );
-
-                      case "remarks":
-                        return (
-                          <td
-                            key={col.id}
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) =>
-                              handleUpdateItem(
-                                idx,
-                                "remarks",
-                                (e.currentTarget.textContent || "").trim()
-                              )
-                            }
-                            className="px-2.5 py-2 text-[11px] text-slate-700 align-top editable-field"
-                            style={commonStyle}
-                          >
-                            {item.remarks || "In Good Order"}
-                          </td>
-                        );
-
-                      default:
-                        return (
-                          <td
-                            key={col.id}
-                            contentEditable={isEditable}
-                            suppressContentEditableWarning
-                            onBlur={(e) =>
-                              handleUpdateCustomCell(
-                                idx,
-                                col.id,
-                                e.currentTarget.textContent || ""
-                              )
-                            }
-                            className="px-2.5 py-2 text-[11px] text-slate-700 align-top editable-field"
-                            style={commonStyle}
-                          >
-                            {item.customFields?.[col.id] || col.defaultValue || "-"}
-                          </td>
-                        );
-                    }
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-
-          {/* In-Table Summary Rows when the uploaded .docx placed totals inside the items table */}
-          {!isDC && bp.totalsInTable && effectiveColumns.length >= 2 && (
-            <tfoot>
-              <tr>
-                <td
-                  colSpan={effectiveColumns.length - 1}
-                  className="px-3 py-1.5 text-right font-semibold text-slate-700"
-                  style={{ border: cellBorderCss }}
-                >
-                  {bp.subtotalLabel}:
-                </td>
-                <td
-                  className="px-2.5 py-1.5 text-right font-mono font-semibold text-slate-900"
-                  style={{ border: cellBorderCss }}
-                >
-                  {formatCurrency(doc.subtotal, currency)}
-                </td>
-              </tr>
-
-              {(doc.overallDiscountAmount ?? 0) > 0 && (
-                <tr>
-                  <td
-                    colSpan={effectiveColumns.length - 1}
-                    className="px-3 py-1.5 text-right font-semibold text-slate-700"
-                    style={{ border: cellBorderCss }}
+                  <tr
+                    style={{
+                      backgroundColor: headerBg,
+                      color: headerTextColor,
+                    }}
                   >
-                    {bp.discountLabel}:
-                  </td>
-                  <td
-                    className="px-2.5 py-1.5 text-right font-mono text-rose-700"
-                    style={{ border: cellBorderCss }}
-                  >
-                    -{formatCurrency(doc.overallDiscountAmount || 0, currency)}
-                  </td>
-                </tr>
+                    <td
+                      colSpan={effectiveColumns.length - 1}
+                      className="px-3 py-2 text-right font-bold uppercase tracking-wide"
+                      style={{ border: `1px solid ${borderColor}` }}
+                    >
+                      {bp.grandTotalLabel}:
+                    </td>
+                    <td
+                      className="px-2.5 py-2 text-right font-mono font-bold"
+                      style={{ border: `1px solid ${borderColor}` }}
+                    >
+                      {formatCurrency(doc.grandTotal, currency)}
+                    </td>
+                  </tr>
+                </tfoot>
               )}
+          </table>
+        )}
 
-              {doc.taxes.map((tx) => (
-                <tr key={tx.id}>
-                  <td
-                    colSpan={effectiveColumns.length - 1}
-                    className="px-3 py-1.5 text-right font-semibold text-slate-700"
-                    style={{ border: cellBorderCss }}
-                  >
-                    {tx.name} ({tx.rate}%):
-                  </td>
-                  <td
-                    className="px-2.5 py-1.5 text-right font-mono text-slate-800"
-                    style={{ border: cellBorderCss }}
-                  >
-                    {formatCurrency(tx.amount, currency)}
-                  </td>
-                </tr>
-              ))}
-
-              {(doc.shippingFee ?? 0) > 0 && (
-                <tr>
-                  <td
-                    colSpan={effectiveColumns.length - 1}
-                    className="px-3 py-1.5 text-right font-semibold text-slate-700"
-                    style={{ border: cellBorderCss }}
-                  >
-                    Freight / Shipping:
-                  </td>
-                  <td
-                    className="px-2.5 py-1.5 text-right font-mono text-slate-800"
-                    style={{ border: cellBorderCss }}
-                  >
-                    {formatCurrency(doc.shippingFee || 0, currency)}
-                  </td>
-                </tr>
-              )}
-
-              <tr
-                style={{
-                  backgroundColor: headerBg,
-                  color: headerTextColor,
-                }}
-              >
-                <td
-                  colSpan={effectiveColumns.length - 1}
-                  className="px-3 py-2 text-right font-bold uppercase tracking-wide"
-                  style={{ border: cellBorderCss }}
-                >
-                  {bp.grandTotalLabel}:
-                </td>
-                <td
-                  className="px-2.5 py-2 text-right font-mono font-bold"
-                  style={{ border: cellBorderCss }}
-                >
-                  {formatCurrency(doc.grandTotal, currency)}
-                </td>
-              </tr>
-            </tfoot>
-          )}
-        </table>
-
-        {/* 5. TOTALS & AMOUNT IN WORDS / DC QUANTITY SUMMARY */}
+        {/* 3. TOTALS SECTION */}
         {isDC ? (
-          <div className="space-y-3 my-4 text-xs">
-            <div
-              className="p-3 rounded-sm flex items-center justify-between font-semibold"
-              style={{
-                border: `1px solid ${borderColor}`,
-                backgroundColor: "#F8FAFC",
-              }}
-            >
-              <span>Total Line Items: {items.length}</span>
-              <span className="font-mono font-bold text-sm">
-                Total Quantity Dispatched: {totalQty}
-              </span>
-            </div>
-            <div className="text-[11.5px] text-slate-700">
-              <strong>Delivery Note: </strong>
+          <div className="my-3 text-xs">
+            <div className="flex items-center justify-end gap-6 py-1.5 font-bold text-slate-900">
+              <span>TOTAL QUANTITY</span>
               <span
-                contentEditable={isEditable}
-                suppressContentEditableWarning
-                onBlur={(e) =>
-                  commitUpdate({
-                    dcNotes: (e.currentTarget.textContent || "").trim(),
-                  })
-                }
-                className="editable-field"
+                className="px-3 py-1.5 min-w-[90px] text-center font-mono"
+                style={{ border: `${borderWidth} solid ${borderColor}` }}
               >
-                {doc.dcNotes ||
-                  "Please receive the above goods in good order and return a signed copy."}
+                {hasAnyEnteredItem ? totalQty : ""}
               </span>
             </div>
           </div>
-        ) : (
+        ) : effectiveTotalsStyle === "standalone-amount-box" ? (
+          <div className="mt-3 mb-4 space-y-1.5 text-xs">
+            {((doc.overallDiscountAmount ?? 0) > 0 || activeTaxes.length > 0) &&
+              hasAnyEnteredItem && (
+                <>
+                  <div className="flex items-center justify-end gap-4">
+                    <span className="font-semibold text-slate-700">
+                      {bp.subtotalLabel}:
+                    </span>
+                    <span
+                      style={{ width: `${lastColWidth}%` }}
+                      className="px-2.5 py-1 text-right font-mono font-semibold"
+                    >
+                      {formatCurrency(doc.subtotal, currency)}
+                    </span>
+                  </div>
+                  {(doc.overallDiscountAmount ?? 0) > 0 && (
+                    <div className="flex items-center justify-end gap-4">
+                      <span className="font-semibold text-slate-700">
+                        {bp.discountLabel}:
+                      </span>
+                      <span
+                        style={{ width: `${lastColWidth}%` }}
+                        className="px-2.5 py-1 text-right font-mono text-rose-700"
+                      >
+                        -{formatCurrency(doc.overallDiscountAmount || 0, currency)}
+                      </span>
+                    </div>
+                  )}
+                  {activeTaxes.map((tx) => (
+                    <div
+                      key={tx.id}
+                      className="flex items-center justify-end gap-4"
+                    >
+                      <span className="font-semibold text-slate-700">
+                        {tx.name} ({tx.rate}%):
+                      </span>
+                      <span
+                        style={{ width: `${lastColWidth}%` }}
+                        className="px-2.5 py-1 text-right font-mono"
+                      >
+                        {formatCurrency(tx.amount, currency)}
+                      </span>
+                    </div>
+                  ))}
+                </>
+              )}
+
+            {/* Exact Standalone TOTAL AMOUNT + Framed Amount Box */}
+            <div className="flex items-center justify-between gap-4 pt-0.5">
+              <div className="flex-1 text-center pl-16">
+                <span className="font-extrabold text-sm tracking-wide uppercase text-black">
+                  {bp.grandTotalLabel}
+                </span>
+              </div>
+              <div
+                style={{
+                  width: `${lastColWidth}%`,
+                  minWidth: "105px",
+                  minHeight: "30px",
+                  border: `${borderWidth} solid ${borderColor}`,
+                }}
+                className="px-2 py-1 flex items-center justify-end font-mono font-bold text-[11.5px] whitespace-nowrap text-black bg-white"
+              >
+                {hasAnyEnteredItem ? formatCurrency(doc.grandTotal, currency) : ""}
+              </div>
+            </div>
+          </div>
+        ) : effectiveTotalsStyle === "summary-box" ? (
           <div className="grid grid-cols-12 gap-5 my-4 text-xs items-start">
-            <div className={bp.totalsInTable ? "col-span-12 space-y-2.5" : "col-span-7 space-y-2.5"}>
-              {theme.showAmountInWords && (
+            <div className="col-span-7 space-y-2.5">
+              {theme.showAmountInWords && hasAnyEnteredItem && (
                 <div
                   className="p-2.5 rounded-sm bg-slate-50"
                   style={{ border: `1px solid ${borderColor}` }}
@@ -1149,39 +1487,22 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                   </span>
                 </div>
               )}
-
-              {doc.notes && (
-                <div className="text-[11px] text-slate-700">
-                  <strong className="text-slate-900">Notes / Remarks: </strong>
-                  <span
-                    contentEditable={isEditable}
-                    suppressContentEditableWarning
-                    onBlur={(e) =>
-                      commitUpdate({
-                        notes: (e.currentTarget.textContent || "").trim(),
-                      })
-                    }
-                    className="editable-field"
-                  >
-                    {doc.notes}
-                  </span>
-                </div>
-              )}
             </div>
 
-            {!bp.totalsInTable && (
-              <div className="col-span-5">
-                <table
-                  className="w-full text-xs"
-                  style={{
-                    borderCollapse: "collapse",
-                    border: `1px solid ${borderColor}`,
-                  }}
-                >
-                  <tbody>
+            <div className="col-span-5">
+              <table
+                className="w-full text-xs"
+                style={{
+                  borderCollapse: "collapse",
+                  border: `1px solid ${borderColor}`,
+                }}
+              >
+                <tbody>
+                  {(activeTaxes.length > 0 ||
+                    (doc.overallDiscountAmount ?? 0) > 0) && (
                     <tr>
                       <td
-                        className="px-3 py-1.5 font-semibold text-slate-600"
+                        className="px-3 py-1.5 font-semibold text-slate-700"
                         style={{ borderBottom: `1px solid ${borderColor}` }}
                       >
                         {bp.subtotalLabel}:
@@ -1193,79 +1514,80 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                         {formatCurrency(doc.subtotal, currency)}
                       </td>
                     </tr>
+                  )}
 
-                    {(doc.overallDiscountAmount ?? 0) > 0 && (
-                      <tr>
-                        <td
-                          className="px-3 py-1.5 font-semibold text-slate-600"
-                          style={{ borderBottom: `1px solid ${borderColor}` }}
-                        >
-                          {bp.discountLabel}:
-                        </td>
-                        <td
-                          className="px-3 py-1.5 text-right font-mono text-rose-700"
-                          style={{ borderBottom: `1px solid ${borderColor}` }}
-                        >
-                          -{formatCurrency(doc.overallDiscountAmount || 0, currency)}
-                        </td>
-                      </tr>
-                    )}
-
-                    {doc.taxes.map((tx) => (
-                      <tr key={tx.id}>
-                        <td
-                          className="px-3 py-1.5 font-semibold text-slate-600"
-                          style={{ borderBottom: `1px solid ${borderColor}` }}
-                        >
-                          {tx.name} ({tx.rate}%):
-                        </td>
-                        <td
-                          className="px-3 py-1.5 text-right font-mono text-slate-800"
-                          style={{ borderBottom: `1px solid ${borderColor}` }}
-                        >
-                          {formatCurrency(tx.amount, currency)}
-                        </td>
-                      </tr>
-                    ))}
-
-                    {(doc.shippingFee ?? 0) > 0 && (
-                      <tr>
-                        <td
-                          className="px-3 py-1.5 font-semibold text-slate-600"
-                          style={{ borderBottom: `1px solid ${borderColor}` }}
-                        >
-                          Shipping:
-                        </td>
-                        <td
-                          className="px-3 py-1.5 text-right font-mono text-slate-800"
-                          style={{ borderBottom: `1px solid ${borderColor}` }}
-                        >
-                          {formatCurrency(doc.shippingFee || 0, currency)}
-                        </td>
-                      </tr>
-                    )}
-
-                    <tr
-                      style={{
-                        backgroundColor: headerBg,
-                        color: headerTextColor,
-                      }}
-                    >
-                      <td className="px-3 py-2 font-bold uppercase">
-                        {bp.grandTotalLabel}:
+                  {(doc.overallDiscountAmount ?? 0) > 0 && (
+                    <tr>
+                      <td
+                        className="px-3 py-1.5 font-semibold text-slate-700"
+                        style={{ borderBottom: `1px solid ${borderColor}` }}
+                      >
+                        {bp.discountLabel}:
                       </td>
-                      <td className="px-3 py-2 text-right font-mono font-bold text-sm">
-                        {formatCurrency(doc.grandTotal, currency)}
+                      <td
+                        className="px-3 py-1.5 text-right font-mono text-rose-700"
+                        style={{ borderBottom: `1px solid ${borderColor}` }}
+                      >
+                        -{formatCurrency(doc.overallDiscountAmount || 0, currency)}
                       </td>
                     </tr>
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
+                  )}
 
-        {/* 6. BANK DETAILS & TERMS */}
+                  {activeTaxes.map((tx) => (
+                    <tr key={tx.id}>
+                      <td
+                        className="px-3 py-1.5 font-semibold text-slate-700"
+                        style={{ borderBottom: `1px solid ${borderColor}` }}
+                      >
+                        {tx.name} ({tx.rate}%):
+                      </td>
+                      <td
+                        className="px-3 py-1.5 text-right font-mono text-slate-800"
+                        style={{ borderBottom: `1px solid ${borderColor}` }}
+                      >
+                        {formatCurrency(tx.amount, currency)}
+                      </td>
+                    </tr>
+                  ))}
+
+                  <tr
+                    style={{
+                      backgroundColor: headerBg,
+                      color: headerTextColor,
+                    }}
+                  >
+                    <td className="px-3 py-2 font-bold uppercase">
+                      {bp.grandTotalLabel}:
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-bold text-sm">
+                      {formatCurrency(doc.grandTotal, currency)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Optional Amount in Words when toggled ON for in-table/standalone styles */}
+        {!isDC &&
+          effectiveTotalsStyle !== "summary-box" &&
+          theme.showAmountInWords &&
+          hasAnyEnteredItem && (
+            <div
+              className="p-2.5 rounded-sm bg-slate-50 my-3 text-xs"
+              style={{ border: `1px solid ${borderColor}` }}
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                {bp.amountInWordsLabel}
+              </span>
+              <span className="font-semibold italic text-slate-900">
+                {doc.amountInWords}
+              </span>
+            </div>
+          )}
+
+        {/* 4. OPTIONAL BANK DETAILS & TERMS (Only rendered if present in .docx or toggled ON) */}
         {!isDC &&
           theme.showBankDetails &&
           company.bankDetails &&
@@ -1306,7 +1628,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         {theme.showTerms &&
           doc.termsAndConditions &&
           doc.termsAndConditions.length > 0 && (
-            <div className="my-3 text-[10.5px] text-slate-600 space-y-1">
+            <div className="my-3 text-[10.5px] text-slate-700 space-y-1">
               <div
                 className="font-bold uppercase tracking-wider text-[10.5px]"
                 style={{ color: primaryColor }}
@@ -1320,48 +1642,123 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
               </ol>
             </div>
           )}
-      </div>
 
-      {/* 7. PRESERVED SIGNATURE BLOCKS & WORD FOOTER */}
-      <div className="pt-8 mt-4 space-y-4">
-        {theme.showSignatureStamp && bp.signatureColumns.length > 0 && (
-          <div
-            className="grid gap-8 pt-6 text-xs"
-            style={{
-              gridTemplateColumns: `repeat(${bp.signatureColumns.length}, minmax(0, 1fr))`,
-            }}
-          >
-            {bp.signatureColumns.map((sigLabel, idx) => (
-              <div key={idx} className="text-center">
-                <div
-                  className="pt-1.5 font-semibold text-slate-800"
-                  style={{ borderTop: `1px solid ${borderColor}` }}
-                >
-                  {sigLabel}
-                </div>
-                {idx === bp.signatureColumns.length - 1 && !isDC && (
-                  <div className="text-[10px] text-slate-500 mt-0.5">
-                    For {company.name}
+        {/* 5. PRESERVED POST-TABLE PARAGRAPHS (Note :, NAEEM ENGINEERING CONCERNS, ASIF YAR KHAN, THANKS, etc.) */}
+        {bp.postTableParagraphs && bp.postTableParagraphs.length > 0 && (
+          <div className="mt-5 space-y-2.5">
+            {bp.postTableParagraphs
+              .filter(
+                (p) =>
+                  !(
+                    theme.showSignatureStamp &&
+                    bp.hasExplicitSignatureRow &&
+                    bp.signatureColumns.some(
+                      (sc) => sc.toLowerCase() === p.text.toLowerCase()
+                    )
+                  ) &&
+                  !/^(?:terms\s*(?:&|and)\s*conditions|\d+\.\s+payment|habib\s+bank|meezan\s+bank)/i.test(
+                    p.text
+                  )
+              )
+              .map((p) => {
+                if (p.role === "note-line") {
+                  const prefixMatch = p.text.match(
+                    /^((?:note|notes|remarks)\s*:?\s*)/i
+                  );
+                  const rawPrefix = prefixMatch ? prefixMatch[1] : "Note : ";
+                  const notePrefix = /\s$/.test(rawPrefix)
+                    ? rawPrefix
+                    : `${rawPrefix} `;
+                  return (
+                    <div
+                      key={p.id}
+                      className="text-xs text-slate-900"
+                      style={{
+                        paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
+                      }}
+                    >
+                      <span className={p.bold ? "font-bold" : "font-medium"}>
+                        {notePrefix}
+                      </span>
+                      <span
+                        contentEditable={isEditable}
+                        suppressContentEditableWarning
+                        onBlur={(e) =>
+                          commitUpdate({
+                            [isDC ? "dcNotes" : "notes"]: (
+                              e.currentTarget.textContent || ""
+                            ).trim(),
+                          })
+                        }
+                        className="editable-field min-w-[120px] inline-block"
+                      >
+                        {(isDC ? doc.dcNotes : doc.notes) || ""}
+                      </span>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={p.id}
+                    className={
+                      p.align === "center"
+                        ? "text-center"
+                        : p.align === "right"
+                        ? "text-right"
+                        : "text-left"
+                    }
+                    style={{
+                      paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
+                      fontWeight: p.bold ? 800 : 500,
+                      textDecoration: p.underline ? "underline" : undefined,
+                      fontSize: p.fontSizePt
+                        ? `${Math.min(14, Math.max(10, p.fontSizePt))}pt`
+                        : "11pt",
+                      color: "#000000",
+                    }}
+                  >
+                    {renderEmbeddedImages(p.images, p.align)}
+                    {p.text}
                   </div>
-                )}
-              </div>
-            ))}
+                );
+              })}
           </div>
         )}
+      </div>
 
-        <div
-          className="pt-2 border-t text-[10px] text-slate-500 flex flex-wrap items-center justify-between gap-2"
-          style={{ borderColor: "#E2E8F0" }}
-        >
-          <span>
-            {bp.footerLines && bp.footerLines.length > 0
-              ? bp.footerLines.join("  •  ")
-              : `${company.name} — ${displayHeading}`}
-          </span>
-          <span className="font-mono">
-            Ref: {doc.docNumber}
-          </span>
-        </div>
+      {/* 6. EXPLICIT SIGNATURE ROW & WORD FOOTER (Only if present in .docx) */}
+      <div>
+        {theme.showSignatureStamp &&
+          bp.hasExplicitSignatureRow &&
+          bp.signatureColumns.length >= 2 && (
+            <div
+              className="grid gap-8 pt-10 mt-6 text-xs"
+              style={{
+                gridTemplateColumns: `repeat(${bp.signatureColumns.length}, minmax(0, 1fr))`,
+              }}
+            >
+              {bp.signatureColumns.map((sigLabel, idx) => (
+                <div key={idx} className="text-center">
+                  <div
+                    className="pt-1.5 font-semibold text-slate-800"
+                    style={{ borderTop: `1px solid ${borderColor}` }}
+                  >
+                    {sigLabel}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+        {bp.footerLines && bp.footerLines.length > 0 && (
+          <div
+            className="pt-2 mt-6 border-t text-[10px] text-slate-600 text-center"
+            style={{ borderColor: "#CBD5E1" }}
+          >
+            {bp.footerLines.join("  •  ")}
+          </div>
+        )}
       </div>
     </div>
   );

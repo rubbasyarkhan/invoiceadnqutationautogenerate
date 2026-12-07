@@ -101,19 +101,28 @@ export async function deleteCompanyProfile(companyId: string): Promise<CompanyPr
   return updatedList;
 }
 
+let sessionCustomTemplatesCache: TemplateTheme[] = [];
+
 /**
  * Load Templates
  */
 export async function getStoredTemplates(): Promise<TemplateTheme[]> {
   if (typeof window === "undefined") return BUILTIN_TEMPLATES;
 
-  const raw = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
-  let customTemplates: TemplateTheme[] = [];
-  if (raw) {
-    try {
-      customTemplates = JSON.parse(raw);
-    } catch (e) {}
-  }
+  let customTemplates: TemplateTheme[] = [...sessionCustomTemplatesCache];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const t of parsed) {
+          if (!customTemplates.some((ct) => ct.id === t.id)) {
+            customTemplates.push(t);
+          }
+        }
+      }
+    }
+  } catch {}
 
   const user = getCurrentUser() || (await ensureAuthenticatedUser());
   if (user && db) {
@@ -122,13 +131,24 @@ export async function getStoredTemplates(): Promise<TemplateTheme[]> {
       if (!snap.empty) {
         const firestoreTemplates: TemplateTheme[] = [];
         snap.forEach((d) => firestoreTemplates.push(d.data() as TemplateTheme));
-        customTemplates = firestoreTemplates;
-        localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(customTemplates));
+        for (const ft of firestoreTemplates) {
+          if (!customTemplates.some((ct) => ct.id === ft.id)) {
+            customTemplates.push(ft);
+          }
+        }
+        try {
+          localStorage.setItem(
+            STORAGE_KEYS.TEMPLATES,
+            JSON.stringify(customTemplates)
+          );
+        } catch {}
       }
     } catch (err) {
       console.warn("Firestore templates fetch fallback:", err);
     }
   }
+
+  sessionCustomTemplatesCache = customTemplates;
 
   const allTemplates = [...BUILTIN_TEMPLATES];
   for (const custom of customTemplates) {
@@ -144,13 +164,20 @@ export async function getStoredTemplates(): Promise<TemplateTheme[]> {
  * Save Custom Template
  */
 export async function saveCustomTemplate(template: TemplateTheme): Promise<TemplateTheme[]> {
-  const raw = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
-  let customList: TemplateTheme[] = [];
-  if (raw) {
-    try {
-      customList = JSON.parse(raw);
-    } catch (e) {}
-  }
+  let customList: TemplateTheme[] = [...sessionCustomTemplatesCache];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const t of parsed) {
+          if (!customList.some((ct) => ct.id === t.id)) {
+            customList.push(t);
+          }
+        }
+      }
+    }
+  } catch {}
 
   const index = customList.findIndex((t) => t.id === template.id);
   if (index >= 0) {
@@ -159,7 +186,13 @@ export async function saveCustomTemplate(template: TemplateTheme): Promise<Templ
     customList.push(template);
   }
 
-  localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(customList));
+  sessionCustomTemplatesCache = customList;
+
+  try {
+    localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(customList));
+  } catch (quotaErr) {
+    console.warn("Template image exceeds localStorage quota; kept in session & cloud:", quotaErr);
+  }
 
   const user = getCurrentUser() || (await ensureAuthenticatedUser());
   if (user && db) {

@@ -352,6 +352,17 @@ export default function Home() {
         ? dcNo
         : quotationNo;
 
+    const bp = tpl.isCustomImported ? tpl.docxBlueprint : undefined;
+    const extClient = bp?.extractedClient;
+
+    const initialTaxes = bp
+      ? bp.hasTaxInTemplate
+        ? currentDoc.taxes.length > 0
+          ? currentDoc.taxes
+          : [{ id: "tax_1", name: "Sales Tax (GST)", rate: 18, amount: 0 }]
+        : []
+      : currentDoc.taxes;
+
     const freshDoc = recalculateDocument({
       id: `doc_${primaryRef}_${Date.now()}`,
       setId: `set_${primaryRef}_${Date.now()}`,
@@ -368,12 +379,13 @@ export default function Home() {
       poNumber: "",
       company: comp,
       client: {
-        name: "",
-        companyName: "",
-        contactPerson: "",
+        name: extClient?.name || "",
+        companyName: extClient?.companyName || "",
+        contactPerson: extClient?.contactPerson || "",
+        designation: extClient?.designation || "",
         phone: "",
         email: "",
-        address: "",
+        address: extClient?.address || "",
         ntnNumber: "",
       },
       items: [
@@ -381,23 +393,26 @@ export default function Home() {
           id: `item_${Date.now()}`,
           serialNo: 1,
           itemCode: "SN-001",
-          description: "Enter Item / Material Description",
+          description: bp ? "" : "Enter Item / Material Description",
           specification: "",
           quantity: 1,
           unit: "pcs",
           unitPrice: 0,
           discountPercent: 0,
           total: 0,
-          remarks: "Delivered in Good Order",
+          remarks: bp ? "" : "Delivered in Good Order",
         },
       ],
-      taxes: currentDoc.taxes,
+      taxes: initialTaxes,
       currency: currentDoc.currency,
       templateId: tpl.id,
       templateIds: linkedMap,
       themeColor: tpl.primaryColor,
-      notes: comp.defaultNotes ?? "",
-      termsAndConditions: comp.defaultTerms ?? [],
+      notes: bp ? comp.defaultNotes ?? "" : comp.defaultNotes ?? "",
+      dcNotes: bp ? comp.defaultNotes ?? "" : undefined,
+      termsAndConditions: bp
+        ? comp.defaultTerms ?? []
+        : comp.defaultTerms ?? [],
     });
 
     setCurrentDoc(freshDoc);

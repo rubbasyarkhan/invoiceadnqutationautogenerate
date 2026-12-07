@@ -8,7 +8,8 @@ import { BUILTIN_TEMPLATES } from "@/types/template";
 
 /**
  * Resolves the dedicated template for a given document type (quotation | invoice | dc)
- * from the document set, the company's 3 linked templates, or the active fallback template.
+ * from the document set, the company's 3 linked templates, or another uploaded template
+ * belonging to the same company (adapted cleanly for companion slots until dedicated files are uploaded).
  */
 export function resolveTemplateForDocType(
   docType: DocumentType,
@@ -20,9 +21,17 @@ export function resolveTemplateForDocType(
   const findTpl = (id?: string) =>
     id ? allTemplates.find((t) => t.id === id) : undefined;
 
-  // 1. Explicit per-type template saved on the document set
+  // 1. Explicit per-type template saved on the document set (prefer custom uploaded for that exact slot)
   const fromDocMap = findTpl(doc.templateIds?.[docType]);
-  if (fromDocMap) return fromDocMap;
+  if (
+    fromDocMap &&
+    (!fromDocMap.isCustomImported ||
+      !fromDocMap.targetDocType ||
+      fromDocMap.targetDocType === "all" ||
+      fromDocMap.targetDocType === docType)
+  ) {
+    return fromDocMap;
+  }
 
   // 2. Company's linked template for this document type
   const company =
@@ -33,7 +42,7 @@ export function resolveTemplateForDocType(
   const fromCompanyLinked = findTpl(company?.linkedTemplates?.[docType]);
   if (fromCompanyLinked) return fromCompanyLinked;
 
-  // 3. Any custom uploaded template bound to this company & document type
+  // 3. Any custom uploaded template bound to this company & exact document type
   if (company?.id) {
     const matchingUploaded = allTemplates.find(
       (t) =>
@@ -42,31 +51,22 @@ export function resolveTemplateForDocType(
         t.targetDocType === docType
     );
     if (matchingUploaded) return matchingUploaded;
+
+    // 4. If this company uploaded a custom .docx letterhead for at least one slot,
+    //    adapt that company's uploaded .docx template for any not-yet-uploaded companion slot
+    //    so all 3 documents share the company's real letterhead until dedicated slots are uploaded.
+    const anyCompanyUploaded = allTemplates.find(
+      (t) => t.isCustomImported && t.companyId === company.id
+    );
+    if (anyCompanyUploaded) return anyCompanyUploaded;
   }
 
-  // 4. If fallbackTemplate specifically targets a single DIFFERENT docType and is custom-imported,
-  //    check if there's a general/built-in fallback or use doc.templateId if general
+  if (fromDocMap) return fromDocMap;
+
   const primaryDocTpl = findTpl(doc.templateId);
-  if (
-    primaryDocTpl &&
-    (!primaryDocTpl.isCustomImported ||
-      !primaryDocTpl.targetDocType ||
-      primaryDocTpl.targetDocType === "all" ||
-      primaryDocTpl.targetDocType === docType)
-  ) {
-    return primaryDocTpl;
-  }
+  if (primaryDocTpl) return primaryDocTpl;
 
-  if (
-    !fallbackTemplate.isCustomImported ||
-    !fallbackTemplate.targetDocType ||
-    fallbackTemplate.targetDocType === "all" ||
-    fallbackTemplate.targetDocType === docType
-  ) {
-    return fallbackTemplate;
-  }
-
-  return BUILTIN_TEMPLATES[0];
+  return fallbackTemplate || BUILTIN_TEMPLATES[0];
 }
 
 /**
@@ -85,13 +85,19 @@ export function buildCompanyTemplateIdsMap(
   const defaultTpl = defaultTemplateId
     ? allTemplates.find((t) => t.id === defaultTemplateId)
     : undefined;
-  const universalFallbackId =
-    defaultTpl &&
+
+  const anyCompanyUploaded = allTemplates.find(
+    (t) => t.isCustomImported && t.companyId === company.id
+  );
+
+  const fallbackId =
+    anyCompanyUploaded?.id ||
+    (defaultTpl &&
     (!defaultTpl.isCustomImported ||
       !defaultTpl.targetDocType ||
       defaultTpl.targetDocType === "all")
       ? defaultTpl.id
-      : BUILTIN_TEMPLATES[0].id;
+      : BUILTIN_TEMPLATES[0].id);
 
   const resolveSlot = (slot: DocumentType): string | undefined => {
     const explicit = company.linkedTemplates?.[slot];
@@ -108,7 +114,7 @@ export function buildCompanyTemplateIdsMap(
     if (defaultTpl && defaultTpl.targetDocType === slot) {
       return defaultTpl.id;
     }
-    return universalFallbackId;
+    return fallbackId;
   };
 
   return {

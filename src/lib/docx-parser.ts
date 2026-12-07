@@ -2,6 +2,8 @@ import JSZip from "jszip";
 import {
   CompanyProfile,
   DocxColumnRole,
+  DocxEmbeddedImage,
+  DocxRichParagraph,
   DocxTableColumn,
   DocumentType,
   ImportedDocxBlueprint,
@@ -22,18 +24,24 @@ export interface ParsedDocxResult {
 
 interface XmlParagraph {
   text: string;
+  rawTextWithLeadingSpaces: string;
   align?: "left" | "center" | "right";
   bold: boolean;
+  italic: boolean;
+  underline: boolean;
   fontSizeHalfPt: number;
+  indentPx: number;
   textColor?: string;
   bgColor?: string;
   hasBorder: boolean;
   hasBottomBorder: boolean;
+  images: DocxEmbeddedImage[];
 }
 
 interface XmlTableCell {
   text: string;
   lines: string[];
+  paragraphs: XmlParagraph[];
   widthTwips: number;
   gridSpan: number;
   align?: "left" | "center" | "right";
@@ -41,16 +49,21 @@ interface XmlTableCell {
   textColor?: string;
   bgColor?: string;
   hasBorders: boolean;
+  images: DocxEmbeddedImage[];
 }
 
 interface XmlTableRow {
   cells: XmlTableCell[];
+  heightTwips: number;
 }
 
 interface XmlTable {
   rows: XmlTableRow[];
   gridWidths: number[];
   borderStyle: "full-grid" | "horizontal" | "minimal";
+  hasInsideH: boolean;
+  hasInsideV: boolean;
+  hasOuterFrame: boolean;
   borderColor?: string;
 }
 
@@ -81,41 +94,139 @@ function normalizeHexColor(raw?: string | null): string | undefined {
   return undefined;
 }
 
-function isNearWhite(hex?: string): boolean {
-  if (!hex) return true;
+function parseHexRgb(hex?: string): [number, number, number] | null {
+  if (!hex) return null;
   const c = hex.replace(/^#/, "");
-  if (c.length !== 6) return false;
-  const r = parseInt(c.slice(0, 2), 16);
-  const g = parseInt(c.slice(2, 4), 16);
-  const b = parseInt(c.slice(4, 6), 16);
-  return r > 242 && g > 242 && b > 242;
+  if (c.length !== 6) return null;
+  return [
+    parseInt(c.slice(0, 2), 16),
+    parseInt(c.slice(2, 4), 16),
+    parseInt(c.slice(4, 6), 16),
+  ];
 }
 
-function isNearBlackOrGray(hex?: string): boolean {
-  if (!hex) return true;
-  const c = hex.replace(/^#/, "");
-  if (c.length !== 6) return true;
-  const r = parseInt(c.slice(0, 2), 16);
-  const g = parseInt(c.slice(2, 4), 16);
-  const b = parseInt(c.slice(4, 6), 16);
-  const spread = Math.max(r, g, b) - Math.min(r, g, b);
-  return spread < 18 && Math.max(r, g, b) < 90;
+function isNearWhite(hex?: string): boolean {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return true;
+  return rgb[0] > 240 && rgb[1] > 240 && rgb[2] > 240;
+}
+
+/**
+ * True for ALL achromatic greys (from black #000000 through mid-grey #808080 to light grey #E5E5E5).
+ * Prevents light-grey Word header text (#D9D9D9) from ever being mistaken for a brand color!
+ */
+function isAchromaticGray(hex?: string): boolean {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return true;
+  const spread = Math.max(...rgb) - Math.min(...rgb);
+  return spread < 24;
+}
+
+function getLuminance(hex?: string): number {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return 0;
+  return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
 }
 
 function isDarkColor(hex?: string): boolean {
-  if (!hex) return false;
-  const c = hex.replace(/^#/, "");
-  if (c.length !== 6) return false;
-  const r = parseInt(c.slice(0, 2), 16);
-  const g = parseInt(c.slice(2, 4), 16);
-  const b = parseInt(c.slice(4, 6), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance < 0.55;
+  return getLuminance(hex) < 0.55;
 }
 
-function parseParagraphXml(pXml: string): XmlParagraph {
+function isVibrantBrandColor(hex?: string): boolean {
+  if (!hex || isNearWhite(hex) || isAchromaticGray(hex)) return false;
+  // Must not be pastel/washed-out on white paper
+  return getLuminance(hex) < 0.65;
+}
+
+/**
+ * Strips <mc:Fallback>...</mc:Fallback> blocks so Word AlternateContent
+ * never duplicates shapes, images, or textboxes.
+ */
+function stripMcFallback(xml: string): string {
+  return xml.replace(/<mc:Fallback\b[^>]*>[\s\S]*?<\/mc:Fallback>/gi, "");
+}
+
+function extractImagesFromFragment(
+  xmlFragment: string,
+  relsMap: Record<string, string>,
+  align?: "left" | "center" | "right"
+): DocxEmbeddedImage[] {
+  const images: DocxEmbeddedImage[] = [];
+
+  // 1. DrawingML (<w:drawing> ... <wp:extent cx="..." cy="..."/> ... r:embed="rId...")
+  const drawingRegex = /<w:drawing\b[^>]*>([\s\S]*?)<\/w:drawing>/gi;
+  let dm: RegExpExecArray | null;
+  while ((dm = drawingRegex.exec(xmlFragment)) !== null) {
+    const dBody = dm[1];
+    const blipMatch = dBody.match(/\br:(?:embed|link)="([^"]+)"/i);
+    const rId = blipMatch?.[1];
+    const dataUrl = rId ? relsMap[rId] : undefined;
+    if (!dataUrl) continue;
+
+    const extMatch = dBody.match(/<wp:extent\b[^>]*cx="(\d+)"[^>]*cy="(\d+)"/i);
+    // 1 CSS px = 9525 EMUs (914400 EMUs per inch / 96 dpi)
+    const widthPx = extMatch
+      ? Math.round(parseInt(extMatch[1], 10) / 9525)
+      : undefined;
+    const heightPx = extMatch
+      ? Math.round(parseInt(extMatch[2], 10) / 9525)
+      : undefined;
+
+    images.push({
+      dataUrl,
+      widthPx,
+      heightPx,
+      align,
+      isBanner: widthPx ? widthPx >= 240 : true,
+    });
+  }
+
+  // 2. Legacy VML (<w:pict> ... <v:shape style="width:...pt;height:...pt"> ... <v:imagedata r:id="rId..."/>)
+  const pictRegex = /<w:pict\b[^>]*>([\s\S]*?)<\/w:pict>/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = pictRegex.exec(xmlFragment)) !== null) {
+    const pBody = pm[1];
+    const imgMatch = pBody.match(/<v:imagedata\b[^>]*\br:(?:id|href)="([^"]+)"/i);
+    const rId = imgMatch?.[1];
+    const dataUrl = rId ? relsMap[rId] : undefined;
+    if (!dataUrl) continue;
+
+    let widthPx: number | undefined;
+    let heightPx: number | undefined;
+    const wMatch = pBody.match(/width\s*:\s*([\d.]+)\s*(pt|px|in)/i);
+    const hMatch = pBody.match(/height\s*:\s*([\d.]+)\s*(pt|px|in)/i);
+    if (wMatch) {
+      const val = parseFloat(wMatch[1]);
+      const unit = wMatch[2].toLowerCase();
+      widthPx = Math.round(unit === "in" ? val * 96 : unit === "pt" ? val * 1.333 : val);
+    }
+    if (hMatch) {
+      const val = parseFloat(hMatch[1]);
+      const unit = hMatch[2].toLowerCase();
+      heightPx = Math.round(unit === "in" ? val * 96 : unit === "pt" ? val * 1.333 : val);
+    }
+
+    images.push({
+      dataUrl,
+      widthPx,
+      heightPx,
+      align,
+      isBanner: widthPx ? widthPx >= 240 : true,
+    });
+  }
+
+  return images;
+}
+
+function parseParagraphXml(
+  pXml: string,
+  relsMap: Record<string, string>
+): XmlParagraph {
+  const pPrMatch = pXml.match(/<w:pPr>([\s\S]*?)<\/w:pPr>/);
+  const pPr = pPrMatch ? pPrMatch[1] : "";
+
   // Alignment
-  const jcMatch = pXml.match(/<w:jc\b[^>]*w:val="([^"]+)"/i);
+  const jcMatch = pPr.match(/<w:jc\b[^>]*w:val="([^"]+)"/i);
   let align: "left" | "center" | "right" | undefined;
   if (jcMatch) {
     const v = jcMatch[1].toLowerCase();
@@ -124,127 +235,102 @@ function parseParagraphXml(pXml: string): XmlParagraph {
     else align = "left";
   }
 
-  // Paragraph shading
-  const pPrMatch = pXml.match(/<w:pPr>([\s\S]*?)<\/w:pPr>/);
-  const pPr = pPrMatch ? pPrMatch[1] : "";
+  // Indentation (<w:ind w:left="720"/> -> 720 twips = 48px)
+  let indentPx = 0;
+  const indMatch = pPr.match(/<w:ind\b[^>]*w:(?:left|start)="(\d+)"/i);
+  if (indMatch) {
+    indentPx = Math.min(180, Math.round(parseInt(indMatch[1], 10) / 15));
+  }
+
+  // Paragraph shading & borders
   const shdMatch = pPr.match(/<w:shd\b[^>]*w:fill="([^"]+)"/i);
   const bgColor = normalizeHexColor(shdMatch?.[1]);
 
   const hasBorder = /<w:pBdr>[\s\S]*?w:val="(?!none|nil)[^"]+"/i.test(pPr);
   const hasBottomBorder =
-    /<w:pBdr>[\s\S]*?<w:bottom\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(pPr);
+    /<w:pBdr>[\s\S]*?<w:bottom\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(pPr) &&
+    !/<w:pBdr>[\s\S]*?<w:top\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(pPr);
 
-  // Runs
-  let text = "";
+  const images = extractImagesFromFragment(pXml, relsMap, align);
+
+  // Extract runs (avoiding nested <w:txbxContent> confusion by scanning all <w:r> and <a:r>)
+  let rawText = "";
   let bold = /<w:b\b(?![^>]*w:val="(?:false|0)")/i.test(pPr);
+  let italic = /<w:i\b(?![^>]*w:val="(?:false|0)")/i.test(pPr);
+  let underline = /<w:u\b(?![^>]*w:val="(?:none|false|0)")/i.test(pPr);
   let maxSz = 0;
   let firstRunColor: string | undefined;
 
   const pSzMatch = pPr.match(/<w:sz\b[^>]*w:val="(\d+)"/i);
   if (pSzMatch) maxSz = Math.max(maxSz, parseInt(pSzMatch[1], 10));
 
-  const runRegex = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
-  let rMatch: RegExpExecArray | null;
-  while ((rMatch = runRegex.exec(pXml)) !== null) {
-    const rBody = rMatch[1];
-    if (/<w:b\b(?![^>]*w:val="(?:false|0)")/i.test(rBody)) {
-      bold = true;
-    }
-    const szM = rBody.match(/<w:sz\b[^>]*w:val="(\d+)"/i);
-    if (szM) maxSz = Math.max(maxSz, parseInt(szM[1], 10));
+  // Scan run properties across pXml
+  if (/<w:b\b(?![^>]*w:val="(?:false|0)")/i.test(pXml)) bold = true;
+  if (/<w:i\b(?![^>]*w:val="(?:false|0)")/i.test(pXml)) italic = true;
+  if (/<w:u\b(?![^>]*w:val="(?:none|false|0)")/i.test(pXml)) underline = true;
 
-    const colM = rBody.match(/<w:color\b[^>]*w:val="([^"]+)"/i);
-    const col = normalizeHexColor(colM?.[1]);
+  for (const szM of pXml.matchAll(/<w:sz\b[^>]*w:val="(\d+)"/gi)) {
+    maxSz = Math.max(maxSz, parseInt(szM[1], 10));
+  }
+  for (const colM of pXml.matchAll(/<w:color\b[^>]*w:val="([^"]+)"/gi)) {
+    const col = normalizeHexColor(colM[1]);
     if (col && !firstRunColor) {
       firstRunColor = col;
     }
+  }
 
-    const tokenRegex =
-      /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>/g;
-    let tMatch: RegExpExecArray | null;
-    while ((tMatch = tokenRegex.exec(rBody)) !== null) {
-      if (tMatch[1] !== undefined) {
-        text += decodeXmlEntities(tMatch[1]);
-      } else if (tMatch[0].startsWith("<w:tab")) {
-        text += "\t";
-      } else if (tMatch[0].startsWith("<w:br")) {
-        text += "\n";
-      }
+  // Extract all text tokens in document order (<w:t>, <w:tab/>, <w:br/>)
+  const tokenRegex =
+    /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>/g;
+  let tMatch: RegExpExecArray | null;
+  while ((tMatch = tokenRegex.exec(pXml)) !== null) {
+    if (tMatch[1] !== undefined) {
+      rawText += decodeXmlEntities(tMatch[1]);
+    } else if (tMatch[0].startsWith("<w:tab")) {
+      rawText += "\t";
+    } else if (tMatch[0].startsWith("<w:br")) {
+      rawText += "\n";
     }
   }
 
-  // Fallback if text is inside hyperlinks or sdt outside simple <w:r>
-  if (!text) {
-    const rawTRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/g;
-    let m: RegExpExecArray | null;
-    while ((m = rawTRegex.exec(pXml)) !== null) {
-      text += decodeXmlEntities(m[1]);
+  // Also capture DrawingML shape text (<a:t>) if not already present via <w:t>
+  if (/<a:t(?:\s+[^>]*)?>/i.test(pXml)) {
+    const aTokens: string[] = [];
+    for (const am of pXml.matchAll(/<a:t(?:\s+[^>]*)?>([\s\S]*?)<\/a:t>/gi)) {
+      const piece = decodeXmlEntities(am[1]).trim();
+      if (piece && !rawText.includes(piece)) {
+        aTokens.push(piece);
+      }
     }
+    if (aTokens.length > 0) {
+      rawText = rawText
+        ? `${rawText}\t${aTokens.join(" ")}`
+        : aTokens.join(" ");
+    }
+  }
+
+  const normalizedSpaces = rawText.replace(/\u00A0/g, " ");
+  const leadingSpacesMatch = normalizedSpaces.match(/^([ \t]+)/);
+  if (leadingSpacesMatch) {
+    const spaceCount = leadingSpacesMatch[1].replace(/\t/g, "    ").length;
+    indentPx = Math.min(180, indentPx + spaceCount * 6);
   }
 
   return {
-    text: text.replace(/\u00A0/g, " ").trim(),
+    text: normalizedSpaces.trim(),
+    rawTextWithLeadingSpaces: normalizedSpaces,
     align,
     bold,
+    italic,
+    underline,
     fontSizeHalfPt: maxSz || 22,
+    indentPx,
     textColor: firstRunColor,
     bgColor: bgColor && !isNearWhite(bgColor) ? bgColor : undefined,
     hasBorder,
     hasBottomBorder,
+    images,
   };
-}
-
-/**
- * Extracts balanced XML tags (<tagName ...>...</tagName>) cleanly even when nested (such as nested <w:tbl>).
- */
-function extractTopLevelBlocks(containerXml: string): DocBlock[] {
-  const blocks: DocBlock[] = [];
-  let idx = 0;
-
-  while (idx < containerXml.length) {
-    const nextP = containerXml.indexOf("<w:p", idx);
-    const nextTbl = containerXml.indexOf("<w:tbl", idx);
-
-    if (nextP === -1 && nextTbl === -1) break;
-
-    const chooseTbl =
-      nextTbl !== -1 && (nextP === -1 || nextTbl < nextP) &&
-      (containerXml[nextTbl + 6] === ">" ||
-        containerXml[nextTbl + 6] === " " ||
-        containerXml[nextTbl + 6] === "\r" ||
-        containerXml[nextTbl + 6] === "\n");
-
-    if (chooseTbl) {
-      const endTbl = findBalancedEnd(containerXml, nextTbl, "w:tbl");
-      if (endTbl === -1) break;
-      const tblXml = containerXml.slice(nextTbl, endTbl);
-      blocks.push({ kind: "tbl", tbl: parseTableXml(tblXml) });
-      idx = endTbl;
-    } else if (nextP !== -1) {
-      // Make sure it's <w:p> or <w:p ...>, not <w:pPr>
-      const ch = containerXml[nextP + 4];
-      if (ch !== ">" && ch !== " " && ch !== "/" && ch !== "\r" && ch !== "\n") {
-        idx = nextP + 4;
-        continue;
-      }
-      if (containerXml.slice(nextP, nextP + 20).startsWith("<w:p/>")) {
-        idx = nextP + 6;
-        continue;
-      }
-      const endP = findBalancedEnd(containerXml, nextP, "w:p");
-      if (endP === -1) break;
-      const pXml = containerXml.slice(nextP, endP);
-      const parsedP = parseParagraphXml(pXml);
-      if (parsedP.text) {
-        blocks.push({ kind: "p", p: parsedP });
-      }
-      idx = endP;
-    } else {
-      break;
-    }
-  }
-
-  return blocks;
 }
 
 function findBalancedEnd(xml: string, startIdx: number, tagName: string): number {
@@ -268,7 +354,6 @@ function findBalancedEnd(xml: string, startIdx: number, tagName: string): number
         afterCh === "\r" ||
         afterCh === "\n"
       ) {
-        // Check self-closing
         const gt = xml.indexOf(">", nextOpen);
         if (gt !== -1 && xml[gt - 1] === "/") {
           if (depth === 0 && nextOpen === startIdx) return gt + 1;
@@ -315,16 +400,78 @@ function extractBalancedChildren(xml: string, tagName: string): string[] {
   return results;
 }
 
-function parseTableXml(tblXml: string): XmlTable {
+function extractTopLevelBlocks(
+  rawContainerXml: string,
+  relsMap: Record<string, string>
+): DocBlock[] {
+  const containerXml = stripMcFallback(rawContainerXml);
+  const blocks: DocBlock[] = [];
+  let idx = 0;
+
+  while (idx < containerXml.length) {
+    const nextP = containerXml.indexOf("<w:p", idx);
+    const nextTbl = containerXml.indexOf("<w:tbl", idx);
+
+    if (nextP === -1 && nextTbl === -1) break;
+
+    const chooseTbl =
+      nextTbl !== -1 &&
+      (nextP === -1 || nextTbl < nextP) &&
+      (containerXml[nextTbl + 6] === ">" ||
+        containerXml[nextTbl + 6] === " " ||
+        containerXml[nextTbl + 6] === "\r" ||
+        containerXml[nextTbl + 6] === "\n");
+
+    if (chooseTbl) {
+      const endTbl = findBalancedEnd(containerXml, nextTbl, "w:tbl");
+      if (endTbl === -1) break;
+      const tblXml = containerXml.slice(nextTbl, endTbl);
+      blocks.push({ kind: "tbl", tbl: parseTableXml(tblXml, relsMap) });
+      idx = endTbl;
+    } else if (nextP !== -1) {
+      const ch = containerXml[nextP + 4];
+      if (ch !== ">" && ch !== " " && ch !== "/" && ch !== "\r" && ch !== "\n") {
+        idx = nextP + 4;
+        continue;
+      }
+      if (containerXml.slice(nextP, nextP + 20).startsWith("<w:p/>")) {
+        idx = nextP + 6;
+        continue;
+      }
+      const endP = findBalancedEnd(containerXml, nextP, "w:p");
+      if (endP === -1) break;
+      const pXml = containerXml.slice(nextP, endP);
+      const parsedP = parseParagraphXml(pXml, relsMap);
+      if (parsedP.text || parsedP.images.length > 0) {
+        blocks.push({ kind: "p", p: parsedP });
+      }
+      idx = endP;
+    } else {
+      break;
+    }
+  }
+
+  return blocks;
+}
+
+function parseTableXml(
+  tblXml: string,
+  relsMap: Record<string, string>
+): XmlTable {
   const tblPrMatch = tblXml.match(/<w:tblPr>([\s\S]*?)<\/w:tblPr>/);
   const tblPr = tblPrMatch ? tblPrMatch[1] : "";
 
-  const hasInsideV =
-    /<w:insideV\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(tblPr);
-  const hasInsideH =
-    /<w:insideH\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(tblPr);
-  const hasTopOrBottom =
-    /<w:(?:top|bottom)\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(tblPr);
+  let hasInsideV = /<w:insideV\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(tblPr);
+  let hasInsideH = /<w:insideH\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(tblPr);
+  let hasOuterFrame =
+    /<w:(?:top|bottom|left|right)\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(tblPr);
+
+  // Word's built-in "TableGrid" style implies full 1px black grid borders unless overridden
+  if (/<w:tblStyle\b[^>]*w:val="TableGrid"/i.test(tblPr)) {
+    if (!/<w:insideV\b[^>]*w:val="(?:none|nil)"/i.test(tblPr)) hasInsideV = true;
+    if (!/<w:insideH\b[^>]*w:val="(?:none|nil)"/i.test(tblPr)) hasInsideH = true;
+    hasOuterFrame = true;
+  }
 
   const bdrColorMatch = tblPr.match(
     /<w:(?:top|bottom|insideH|insideV|left|right)\b[^>]*w:color="([^"]+)"/i
@@ -341,14 +488,18 @@ function parseTableXml(tblXml: string): XmlTable {
     }
   }
 
-  // Strip outer <w:tbl> wrapper so extractBalancedChildren finds top-level <w:tr>
   const innerStart = tblXml.indexOf(">") + 1;
   const innerXml = tblXml.slice(innerStart, tblXml.length - "</w:tbl>".length);
 
   const trXmls = extractBalancedChildren(innerXml, "w:tr");
+  let anyCellVerticalBorders = false;
   let anyCellBorders = false;
 
   const rows: XmlTableRow[] = trXmls.map((trXml) => {
+    const trPrMatch = trXml.match(/<w:trPr>([\s\S]*?)<\/w:trPr>/);
+    const trHeightM = trPrMatch?.[1]?.match(/<w:trHeight\b[^>]*w:val="(\d+)"/i);
+    const heightTwips = trHeightM ? parseInt(trHeightM[1], 10) : 0;
+
     const trInner = trXml.slice(
       trXml.indexOf(">") + 1,
       trXml.length - "</w:tr>".length
@@ -371,6 +522,13 @@ function parseTableXml(tblXml: string): XmlTable {
       const cellHasBorders =
         /<w:tcBorders>[\s\S]*?w:val="(?!none|nil)[^"]+"/i.test(tcPr);
       if (cellHasBorders) anyCellBorders = true;
+      if (
+        /<w:tcBorders>[\s\S]*?<w:(?:left|right)\b[^>]*w:val="(?!none|nil)[^"]+"/i.test(
+          tcPr
+        )
+      ) {
+        anyCellVerticalBorders = true;
+      }
 
       const tcInner = tcXml.slice(
         tcXml.indexOf(">") + 1,
@@ -378,35 +536,42 @@ function parseTableXml(tblXml: string): XmlTable {
       );
       const pXmls = extractBalancedChildren(tcInner, "w:p");
       const parsedPs = pXmls
-        .map((p) => parseParagraphXml(p))
-        .filter((p) => p.text.length > 0);
+        .map((p) => parseParagraphXml(p, relsMap))
+        .filter((p) => p.text.length > 0 || p.images.length > 0);
 
-      const lines = parsedPs.map((p) => p.text);
+      const lines = parsedPs.map((p) => p.text).filter(Boolean);
+      const images = parsedPs.flatMap((p) => p.images);
       const firstAlign = parsedPs.find((p) => p.align)?.align;
       const anyBold = parsedPs.some((p) => p.bold);
       const firstTextColor = parsedPs.find((p) => p.textColor)?.textColor;
       const pBg = parsedPs.find((p) => p.bgColor)?.bgColor;
+      const finalBg = cellBg && !isNearWhite(cellBg) ? cellBg : pBg;
 
       return {
         text: lines.join("\n").trim(),
         lines,
+        paragraphs: parsedPs,
         widthTwips,
         gridSpan,
         align: firstAlign,
         bold: anyBold,
         textColor: firstTextColor,
-        bgColor: cellBg || pBg,
+        bgColor: finalBg,
         hasBorders: cellHasBorders,
+        images,
       };
     });
 
-    return { cells };
+    return { cells, heightTwips };
   });
+
+  if (anyCellVerticalBorders) hasInsideV = true;
+  if (anyCellBorders) hasOuterFrame = true;
 
   let borderStyle: "full-grid" | "horizontal" | "minimal" = "horizontal";
   if (hasInsideV || anyCellBorders) {
     borderStyle = "full-grid";
-  } else if (hasInsideH || hasTopOrBottom) {
+  } else if (hasInsideH || hasOuterFrame) {
     borderStyle = "horizontal";
   } else {
     borderStyle = "minimal";
@@ -416,6 +581,9 @@ function parseTableXml(tblXml: string): XmlTable {
     rows: rows.filter((r) => r.cells.length > 0),
     gridWidths,
     borderStyle,
+    hasInsideH,
+    hasInsideV,
+    hasOuterFrame,
     borderColor,
   };
 }
@@ -424,7 +592,7 @@ function classifyColumnRole(headerText: string, index: number): DocxColumnRole {
   const h = headerText.toLowerCase().replace(/\s+/g, " ").trim();
 
   if (
-    /^(?:s\.?\s*no\.?|sr\.?\s*#?|sr\.?\s*no\.?|sl\.?\s*no\.?|#|no\.?|item\s*#)$/i.test(
+    /^(?:s\s*\/\s*no\.?|s\.?\s*no\.?|sr\.?\s*#?|sr\.?\s*no\.?|sl\.?\s*no\.?|#|no\.?|item\s*#)$/i.test(
       h
     )
   ) {
@@ -463,11 +631,16 @@ function classifyColumnRole(headerText: string, index: number): DocxColumnRole {
   if (/\b(?:disc|discount|rebate)\b/i.test(h)) {
     return "discount";
   }
-  if (/\b(?:gst|vat|sales\s*tax|tax\s*%|tax\s*rate|tax)\b/i.test(h) && !/total\s*incl/i.test(h)) {
+  if (
+    /\b(?:gst|vat|sales\s*tax|tax\s*%|tax\s*rate|tax)\b/i.test(h) &&
+    !/total\s*incl/i.test(h)
+  ) {
     return "tax";
   }
   if (
-    /\b(?:unit\s*price|unit\s*rate|rate|price|unit\s*cost|cost)\b/i.test(h) &&
+    /\b(?:unit\s*price|unit\s*rate|offer\s*price|rate|price|unit\s*cost|cost)\b/i.test(
+      h
+    ) &&
     !/\b(?:total|amount|net|ext)\b/i.test(h)
   ) {
     return "unitPrice";
@@ -490,11 +663,11 @@ function classifyColumnRole(headerText: string, index: number): DocxColumnRole {
 function defaultWidthForRole(role: DocxColumnRole): number {
   switch (role) {
     case "serial":
-      return 7;
+      return 8;
     case "itemCode":
       return 13;
     case "description":
-      return 38;
+      return 44;
     case "specification":
       return 20;
     case "quantity":
@@ -508,7 +681,7 @@ function defaultWidthForRole(role: DocxColumnRole): number {
     case "tax":
       return 9;
     case "total":
-      return 17;
+      return 18;
     case "remarks":
       return 18;
     default:
@@ -542,7 +715,7 @@ function detectDocumentType(
 ): DocumentType {
   const fn = (fileName || "").toLowerCase();
   const h = headingCandidate.toLowerCase();
-  const topText = fullText.slice(0, 1200).toLowerCase();
+  const topText = fullText.slice(0, 1400).toLowerCase();
 
   if (
     /\b(?:delivery\s*challan|dispatch\s*challan|delivery\s*note|gate\s*pass)\b/.test(
@@ -555,6 +728,14 @@ function detectDocumentType(
   }
 
   if (
+    /\b(?:quotation|quote|estimate|proposal)\b/.test(h) ||
+    /\b(?:quotation|quote|qt)\b/.test(fn) ||
+    /\b(?:quotation)\b/.test(topText)
+  ) {
+    return "quotation";
+  }
+
+  if (
     /\b(?:tax\s*invoice|commercial\s*invoice|sales\s*invoice|proforma\s*invoice|invoice)\b/.test(
       h
     ) ||
@@ -564,51 +745,83 @@ function detectDocumentType(
     return "invoice";
   }
 
-  if (
-    /\b(?:quotation|quote|estimate|proposal)\b/.test(h) ||
-    /\b(?:quotation|quote|qt)\b/.test(fn) ||
-    /\b(?:quotation|valid\s*until)\b/.test(topText)
-  ) {
-    return "quotation";
-  }
-
   return "invoice";
 }
 
-function detectFontFamily(stylesXml: string, docXml: string): "inter" | "outfit" | "mono" | "serif" {
+function detectFontFamily(
+  stylesXml: string,
+  docXml: string
+): "inter" | "outfit" | "mono" | "serif" {
   const combined = (stylesXml + "\n" + docXml.slice(0, 8000)).toLowerCase();
   const fontMatches = Array.from(
     combined.matchAll(/w:(?:ascii|hAnsi)="([^"]+)"/gi)
   ).map((m) => m[1]);
 
   const joined = fontMatches.join(" ");
-  if (/\b(?:times|georgia|cambria|garamond|palatino|serif|book\s*antiqua)\b/i.test(joined)) {
+  if (
+    /\b(?:times|georgia|cambria|garamond|palatino|serif|book\s*antiqua)\b/i.test(
+      joined
+    )
+  ) {
     return "serif";
   }
   if (/\b(?:consolas|courier|monaco|lucida\s*console|mono)\b/i.test(joined)) {
     return "mono";
   }
-  if (/\b(?:outfit|poppins|montserrat|century\s*gothic|trebuchet|futura)\b/i.test(joined)) {
+  if (
+    /\b(?:outfit|poppins|montserrat|century\s*gothic|trebuchet|futura)\b/i.test(
+      joined
+    )
+  ) {
     return "outfit";
   }
   return "inter";
 }
 
-async function extractFirstEmbeddedLogo(zip: JSZip): Promise<string | undefined> {
-  const mediaFiles = Object.keys(zip.files).filter((path) =>
-    /^word\/media\/.+\.(?:png|jpe?g|gif|webp|svg)$/i.test(path)
-  );
-  if (mediaFiles.length === 0) return undefined;
+async function loadPartRelsImages(
+  zip: JSZip,
+  partPath: string,
+  mediaCache: Record<string, string>
+): Promise<Record<string, string>> {
+  // e.g. partPath = "word/header1.xml" -> relsPath = "word/_rels/header1.xml.rels"
+  const slashIdx = partPath.lastIndexOf("/");
+  const dir = slashIdx >= 0 ? partPath.slice(0, slashIdx + 1) : "";
+  const base = slashIdx >= 0 ? partPath.slice(slashIdx + 1) : partPath;
+  const relsPath = `${dir}_rels/${base}.rels`;
 
-  // Sort smaller/first media files (logos are typically image1.png)
-  mediaFiles.sort();
-  for (const mediaPath of mediaFiles) {
-    const entry = zip.files[mediaPath];
-    if (!entry) continue;
-    const base64 = await entry.async("base64");
-    // Keep data URL under ~350KB base64 so localStorage/Firestore stays fast
-    if (base64.length > 360000) continue;
-    const ext = mediaPath.split(".").pop()?.toLowerCase() || "png";
+  const relsMap: Record<string, string> = {};
+  const relsFile = zip.files[relsPath];
+  if (!relsFile) return relsMap;
+
+  const relsXml = await relsFile.async("string");
+  const relTagRegex = /<Relationship\b([^>]+)\/?>/gi;
+  let rm: RegExpExecArray | null;
+  while ((rm = relTagRegex.exec(relsXml)) !== null) {
+    const attrs = rm[1];
+    const idM = attrs.match(/\bId="([^"]+)"/i);
+    const targetM = attrs.match(/\bTarget="([^"]+)"/i);
+    if (!idM || !targetM) continue;
+
+    const rId = idM[1];
+    let target = targetM[1].replace(/^\/+/, "");
+    if (!target.startsWith("word/")) {
+      target = `${dir}${target}`.replace(/word\/media\/\.\.\//g, "word/");
+    }
+
+    if (!/\.(?:png|jpe?g|gif|webp|svg)$/i.test(target)) continue;
+
+    if (mediaCache[target]) {
+      relsMap[rId] = mediaCache[target];
+      continue;
+    }
+
+    const mediaEntry = zip.files[target];
+    if (!mediaEntry) continue;
+    const b64 = await mediaEntry.async("base64");
+    // Allow up to ~1.8MB base64 so full-width letterhead banners never get dropped
+    if (b64.length > 1900000) continue;
+
+    const ext = target.split(".").pop()?.toLowerCase() || "png";
     const mime =
       ext === "jpg" || ext === "jpeg"
         ? "image/jpeg"
@@ -619,15 +832,16 @@ async function extractFirstEmbeddedLogo(zip: JSZip): Promise<string | undefined>
         : ext === "webp"
         ? "image/webp"
         : "image/png";
-    return `data:${mime};base64,${base64}`;
+    const dataUrl = `data:${mime};base64,${b64}`;
+    mediaCache[target] = dataUrl;
+    relsMap[rId] = dataUrl;
   }
 
-  return undefined;
+  return relsMap;
 }
 
 /**
- * High-fidelity OOXML (.docx) template parser & structure extractor.
- * Works identically in Node.js (API route / Vercel serverless) and browser.
+ * High-fidelity OOXML (.docx) template parser & exact-flow blueprint builder.
  */
 export async function parseDocxFile(
   arrayBuffer: ArrayBuffer,
@@ -641,6 +855,8 @@ export async function parseDocxFile(
       "Invalid .docx file: word/document.xml not found. Please upload a valid Microsoft Word (.docx) file."
     );
   }
+
+  const mediaCache: Record<string, string> = {};
 
   const docXml = await docEntry.async("string");
   const stylesXml = zip.files["word/styles.xml"]
@@ -657,31 +873,51 @@ export async function parseDocxFile(
   const headerBlocks: DocBlock[] = [];
   for (const hp of headerPaths) {
     const hXml = await zip.files[hp].async("string");
-    headerBlocks.push(...extractTopLevelBlocks(hXml));
+    const hRels = await loadPartRelsImages(zip, hp, mediaCache);
+    headerBlocks.push(...extractTopLevelBlocks(hXml, hRels));
   }
 
+  const docRels = await loadPartRelsImages(zip, "word/document.xml", mediaCache);
   const bodyMatch = docXml.match(/<w:body>([\s\S]*?)<\/w:body>/);
   const bodyXml = bodyMatch ? bodyMatch[1] : docXml;
-  const bodyBlocks = extractTopLevelBlocks(bodyXml);
+  const bodyBlocks = extractTopLevelBlocks(bodyXml, docRels);
 
   const footerBlocks: DocBlock[] = [];
   for (const fp of footerPaths) {
     const fXml = await zip.files[fp].async("string");
-    footerBlocks.push(...extractTopLevelBlocks(fXml));
+    const fRels = await loadPartRelsImages(zip, fp, mediaCache);
+    footerBlocks.push(...extractTopLevelBlocks(fXml, fRels));
+  }
+
+  // Fallback: if zip had word/media/* not referenced via standard rels, grab first image
+  const allMediaDataUrls = Object.values(mediaCache);
+  if (allMediaDataUrls.length === 0) {
+    const fallbackMedia = Object.keys(zip.files)
+      .filter((p) => /^word\/media\/.+\.(?:png|jpe?g|gif|webp|svg)$/i.test(p))
+      .sort()[0];
+    if (fallbackMedia) {
+      const b64 = await zip.files[fallbackMedia].async("base64");
+      if (b64.length <= 1900000) {
+        const ext = fallbackMedia.split(".").pop()?.toLowerCase() || "png";
+        const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "image/png";
+        allMediaDataUrls.push(`data:${mime};base64,${b64}`);
+      }
+    }
   }
 
   const allBlocks: DocBlock[] = [...headerBlocks, ...bodyBlocks];
-  const logoDataUrl = await extractFirstEmbeddedLogo(zip);
   const fontFamily = detectFontFamily(stylesXml, docXml);
 
-  // Build plain text & clean HTML preview
+  // Build plain text & HTML summary
   const plainLines: string[] = [];
   const htmlParts: string[] = [];
 
   for (const b of [...allBlocks, ...footerBlocks]) {
     if (b.kind === "p") {
-      plainLines.push(b.p.text);
-      htmlParts.push(`<p>${b.p.text}</p>`);
+      if (b.p.text) {
+        plainLines.push(b.p.text);
+        htmlParts.push(`<p>${b.p.text}</p>`);
+      }
     } else {
       for (const r of b.tbl.rows) {
         const rowLine = r.cells
@@ -702,7 +938,7 @@ export async function parseDocxFile(
 
   const fullText = plainLines.join("\n");
 
-  // 1. Locate the main Line-Items Table among all tables
+  // 1. Locate the main Line-Items Header Table
   let itemsTableIndexInAll = -1;
   let itemsHeaderRowIdx = 0;
   let bestScore = 0;
@@ -720,7 +956,10 @@ export async function parseDocxFile(
         if (!firstLine || firstLine.length > 45) return;
         const role = classifyColumnRole(firstLine, cIdx);
         if (role !== "custom") {
-          score += role === "description" || role === "quantity" || role === "total" ? 3 : 2;
+          score +=
+            role === "description" || role === "quantity" || role === "total"
+              ? 3
+              : 2;
           rolesFound.add(role);
         }
       });
@@ -736,16 +975,71 @@ export async function parseDocxFile(
     }
   });
 
-  // 2. Detect Heading Title & Style
+  // Check if the template uses a Split Header Table + Separate Tall Body Table (like NEC's Word template!)
+  let hasSplitHeaderTable = false;
+  let tallFramedBodyBox = false;
+  let consumedBodyTableIdx = -1;
+
+  if (itemsTableIndexInAll >= 0) {
+    const hdrTblBlock = allBlocks[itemsTableIndexInAll];
+    if (hdrTblBlock.kind === "tbl") {
+      const hdrTbl = hdrTblBlock.tbl;
+      const headerColCount = hdrTbl.rows[itemsHeaderRowIdx]?.cells.length || 0;
+
+      if (hdrTbl.rows.length === 1 && headerColCount >= 2) {
+        // Look ahead up to 2 blocks for the companion body box table
+        for (
+          let look = itemsTableIndexInAll + 1;
+          look <= Math.min(allBlocks.length - 1, itemsTableIndexInAll + 2);
+          look++
+        ) {
+          const cand = allBlocks[look];
+          if (cand.kind === "p" && cand.p.text.length > 0) break;
+          if (cand.kind === "tbl") {
+            const candColCount =
+              cand.tbl.rows[0]?.cells.length || cand.tbl.gridWidths.length;
+            if (candColCount === headerColCount) {
+              hasSplitHeaderTable = true;
+              consumedBodyTableIdx = look;
+              if (
+                cand.tbl.rows.length === 1 ||
+                !cand.tbl.hasInsideH ||
+                cand.tbl.rows.some((r) => r.heightTwips >= 1200)
+              ) {
+                tallFramedBodyBox = true;
+              }
+            }
+            break;
+          }
+        }
+      } else if (hdrTbl.rows.length >= 2) {
+        const bodyRows = hdrTbl.rows.slice(itemsHeaderRowIdx + 1);
+        const allBodyBlank = bodyRows.every((r) =>
+          r.cells.every((c) => !c.text.trim())
+        );
+        if (
+          (bodyRows.length === 1 && allBodyBlank) ||
+          (!hdrTbl.hasInsideH && hdrTbl.hasInsideV) ||
+          bodyRows.some((r) => r.heightTwips >= 1400)
+        ) {
+          tallFramedBodyBox = true;
+        }
+      }
+    }
+  }
+
+  // 2. Detect Heading Title & Document Type
   let headingTitle = "";
   let titleAlignment: "left" | "center" | "right" = "center";
-  let titleStyle: "banner" | "boxed" | "underlined" | "inline-right" = "underlined";
-  let headerLayout: "center" | "split" | "banner" = "split";
+  let titleStyle: "banner" | "boxed" | "underlined" | "inline-right" =
+    "underlined";
+  let headerLayout: "center" | "split" | "banner" | "image-letterhead" =
+    "split";
 
   const preItemsBlocks =
     itemsTableIndexInAll >= 0
       ? allBlocks.slice(0, itemsTableIndexInAll)
-      : allBlocks.slice(0, Math.min(12, allBlocks.length));
+      : allBlocks.slice(0, Math.min(14, allBlocks.length));
 
   for (const b of preItemsBlocks) {
     if (b.kind === "p") {
@@ -753,7 +1047,7 @@ export async function parseDocxFile(
       if (DOC_TITLE_REGEX.test(clean)) {
         headingTitle = clean.toUpperCase();
         titleAlignment = b.p.align || "center";
-        if (b.p.bgColor) titleStyle = "banner";
+        if (b.p.bgColor && !isNearWhite(b.p.bgColor)) titleStyle = "banner";
         else if (b.p.hasBorder && !b.p.hasBottomBorder) titleStyle = "boxed";
         else if (titleAlignment === "right") titleStyle = "inline-right";
         else titleStyle = "underlined";
@@ -772,7 +1066,11 @@ export async function parseDocxFile(
                 headerLayout = "split";
               } else {
                 titleAlignment = c.align || "center";
-                titleStyle = c.bgColor ? "banner" : c.hasBorders ? "boxed" : "underlined";
+                titleStyle = c.bgColor
+                  ? "banner"
+                  : c.hasBorders
+                  ? "boxed"
+                  : "underlined";
               }
               break;
             }
@@ -783,7 +1081,6 @@ export async function parseDocxFile(
   }
 
   const detectedDocType = detectDocumentType(fullText, headingTitle, fileName);
-
   if (!headingTitle) {
     headingTitle =
       detectedDocType === "dc"
@@ -793,97 +1090,72 @@ export async function parseDocxFile(
         : "QUOTATION";
   }
 
-  // Determine top header layout (centered letterhead vs split vs banner)
-  const topParagraphs = preItemsBlocks
-    .filter((b): b is { kind: "p"; p: XmlParagraph } => b.kind === "p")
-    .slice(0, 4);
-  if (
-    topParagraphs.length >= 2 &&
-    topParagraphs.filter((tp) => tp.p.align === "center").length >= 2
-  ) {
-    headerLayout = "center";
-  } else if (topParagraphs[0]?.p.bgColor && isDarkColor(topParagraphs[0].p.bgColor)) {
-    headerLayout = "banner";
-  }
-
-  // 3. Extract Dominant Accent Color & Table Styling from the .docx
-  const candidateColors: string[] = [];
+  // 3. Extract Vibrant Brand Color (NEVER washed-out light grey #D9D9D9!)
+  const vibrantColors: string[] = [];
   for (const b of allBlocks) {
     if (b.kind === "p") {
-      if (b.p.bgColor && !isNearWhite(b.p.bgColor)) candidateColors.push(b.p.bgColor);
-      if (
-        b.p.textColor &&
-        !isNearWhite(b.p.textColor) &&
-        !isNearBlackOrGray(b.p.textColor)
-      ) {
-        candidateColors.push(b.p.textColor);
-      }
+      if (isVibrantBrandColor(b.p.bgColor)) vibrantColors.push(b.p.bgColor!);
+      if (isVibrantBrandColor(b.p.textColor)) vibrantColors.push(b.p.textColor!);
     } else {
-      if (
-        b.tbl.borderColor &&
-        !isNearWhite(b.tbl.borderColor) &&
-        !isNearBlackOrGray(b.tbl.borderColor)
-      ) {
-        candidateColors.push(b.tbl.borderColor);
+      if (isVibrantBrandColor(b.tbl.borderColor)) {
+        vibrantColors.push(b.tbl.borderColor!);
       }
       for (const r of b.tbl.rows.slice(0, 2)) {
         for (const c of r.cells) {
-          if (c.bgColor && !isNearWhite(c.bgColor)) {
-            candidateColors.push(c.bgColor);
-          }
-          if (
-            c.textColor &&
-            !isNearWhite(c.textColor) &&
-            !isNearBlackOrGray(c.textColor)
-          ) {
-            candidateColors.push(c.textColor);
-          }
+          if (isVibrantBrandColor(c.bgColor)) vibrantColors.push(c.bgColor!);
+          if (isVibrantBrandColor(c.textColor)) vibrantColors.push(c.textColor!);
         }
       }
     }
   }
 
-  let primaryColor = candidateColors.find((c) => !isNearBlackOrGray(c)) || candidateColors[0] || "#1E293B";
+  // Classic black-and-white Word templates (like NEC!) use crisp #000000 black
+  let primaryColor = vibrantColors[0] || "#000000";
 
-  // 4. Build Exact Line-Items Columns & Table Styling from the uploaded .docx table
+  // 4. Build Exact Line-Items Columns & Table Styling
   let columns: DocxTableColumn[] = [];
   let tableBorderStyle: "full-grid" | "horizontal" | "minimal" = "full-grid";
-  let tableBorderColor = "#CBD5E1";
-  let tableHeaderBg = primaryColor;
-  let tableHeaderTextColor = "#FFFFFF";
+  let tableBorderColor = "#000000";
+  let tableHeaderBg = "#FFFFFF";
+  let tableHeaderTextColor = "#000000";
   let tableStripedRows = false;
   let totalsInTable = false;
+  let totalsStyle: "standalone-amount-box" | "in-table" | "summary-box" =
+    "summary-box";
   let subtotalLabel = "Sub Total";
   let discountLabel = "Discount";
   let taxLabel = "Sales Tax (GST)";
   let grandTotalLabel =
-    detectedDocType === "invoice" ? "Total Payable" : "Grand Total";
+    detectedDocType === "invoice" ? "TOTAL AMOUNT" : "TOTAL AMOUNT";
 
   if (itemsTableIndexInAll >= 0) {
     const itemsTblBlock = allBlocks[itemsTableIndexInAll];
     if (itemsTblBlock.kind === "tbl") {
       const tbl = itemsTblBlock.tbl;
       tableBorderStyle = tbl.borderStyle;
-      tableBorderColor = tbl.borderColor || (tbl.borderStyle === "full-grid" ? "#94A3B8" : "#CBD5E1");
+      tableBorderColor = tbl.borderColor || "#000000";
 
       const headerRow = tbl.rows[itemsHeaderRowIdx];
-      const headerCellBg = headerRow.cells.find((c) => c.bgColor)?.bgColor;
+      const headerCellBg = headerRow.cells.find(
+        (c) => c.bgColor && !isNearWhite(c.bgColor)
+      )?.bgColor;
 
       if (headerCellBg) {
         tableHeaderBg = headerCellBg;
-        if (!isNearWhite(headerCellBg) && !isNearBlackOrGray(headerCellBg)) {
+        if (isVibrantBrandColor(headerCellBg)) {
           primaryColor = headerCellBg;
         }
         tableHeaderTextColor = isDarkColor(headerCellBg)
           ? "#FFFFFF"
-          : headerRow.cells.find((c) => c.textColor)?.textColor || "#0F172A";
-      } else if (tbl.borderStyle === "full-grid") {
-        // Classic Word bordered table with light/white header row
-        tableHeaderBg = "#F1F5F9";
-        tableHeaderTextColor = "#0F172A";
+          : headerRow.cells.find(
+              (c) => c.textColor && getLuminance(c.textColor) < 0.5
+            )?.textColor || "#000000";
+      } else {
+        // Unshaded Word table header (like NEC's white header bar with black borders!)
+        tableHeaderBg = "#FFFFFF";
+        tableHeaderTextColor = "#000000";
       }
 
-      // Compute relative column widths directly from .docx gridWidths or cell widthTwips
       const rawWidths = headerRow.cells.map((c, idx) => {
         if (c.widthTwips > 0) return c.widthTwips;
         if (tbl.gridWidths[idx] > 0) return tbl.gridWidths[idx];
@@ -893,8 +1165,9 @@ export async function parseDocxFile(
       const totalWidth = rawWidths.reduce((s, w) => s + w, 0) || 100;
 
       columns = headerRow.cells.map((c, idx) => {
-        const headerText =
-          (c.lines.join(" ").trim() || `Column ${idx + 1}`).slice(0, 42);
+        const headerText = (
+          c.lines.join(" ").trim() || `Column ${idx + 1}`
+        ).slice(0, 42);
         const role = classifyColumnRole(headerText, idx);
         const widthPercent = Math.max(
           6,
@@ -911,7 +1184,6 @@ export async function parseDocxFile(
         };
       });
 
-      // Inspect rows below header for striped shading & in-table summary totals
       const bodyRows = tbl.rows.slice(itemsHeaderRowIdx + 1);
       const shadedBodyRows = bodyRows.filter((r) =>
         r.cells.some((c) => c.bgColor && !isNearWhite(c.bgColor))
@@ -928,10 +1200,15 @@ export async function parseDocxFile(
           )
         ) {
           totalsInTable = true;
+          totalsStyle = "in-table";
           for (const c of r.cells) {
             const ct = c.text.trim();
-            if (/^sub\s*-?\s*total/i.test(ct)) subtotalLabel = ct.replace(/[:\s]+$/, "");
-            else if (/\b(?:gst|vat|sales\s*tax|tax)\b/i.test(ct) && ct.length < 30)
+            if (/^sub\s*-?\s*total/i.test(ct))
+              subtotalLabel = ct.replace(/[:\s]+$/, "");
+            else if (
+              /\b(?:gst|vat|sales\s*tax|tax)\b/i.test(ct) &&
+              ct.length < 30
+            )
               taxLabel = ct.replace(/[:\s]+$/, "");
             else if (/\bdiscount\b/i.test(ct) && ct.length < 25)
               discountLabel = ct.replace(/[:\s]+$/, "");
@@ -949,29 +1226,65 @@ export async function parseDocxFile(
     }
   }
 
-  // Fallback columns tailored to detectedDocType if the .docx had no table
   if (columns.length === 0) {
     if (detectedDocType === "dc") {
       columns = [
-        { id: "col_sr", headerText: "Sr.#", role: "serial", widthPercent: 8, align: "center" },
-        { id: "col_code", headerText: "Item Code", role: "itemCode", widthPercent: 16, align: "left" },
-        { id: "col_desc", headerText: "Material Description", role: "description", widthPercent: 44, align: "left" },
-        { id: "col_qty", headerText: "Qty Delivered", role: "quantity", widthPercent: 14, align: "center" },
-        { id: "col_rem", headerText: "Remarks", role: "remarks", widthPercent: 18, align: "left" },
+        { id: "col_sr", headerText: "S/NO", role: "serial", widthPercent: 10, align: "center" },
+        { id: "col_desc", headerText: "DESCRIPTION", role: "description", widthPercent: 56, align: "left" },
+        { id: "col_qty", headerText: "QTY", role: "quantity", widthPercent: 14, align: "center" },
+        { id: "col_rem", headerText: "REMARKS", role: "remarks", widthPercent: 20, align: "left" },
       ];
     } else {
       columns = [
-        { id: "col_sr", headerText: "S.No.", role: "serial", widthPercent: 8, align: "center" },
-        { id: "col_desc", headerText: "Description", role: "description", widthPercent: 44, align: "left" },
-        { id: "col_qty", headerText: "Qty", role: "quantity", widthPercent: 12, align: "center" },
-        { id: "col_rate", headerText: "Unit Rate", role: "unitPrice", widthPercent: 17, align: "right" },
-        { id: "col_total", headerText: "Amount", role: "total", widthPercent: 19, align: "right" },
+        { id: "col_sr", headerText: "S/NO", role: "serial", widthPercent: 9, align: "center" },
+        { id: "col_desc", headerText: "DESCRIPTION", role: "description", widthPercent: 49, align: "left" },
+        { id: "col_qty", headerText: "QTY", role: "quantity", widthPercent: 10, align: "center" },
+        { id: "col_rate", headerText: "RATE", role: "unitPrice", widthPercent: 15, align: "right" },
+        { id: "col_total", headerText: "AMOUNT", role: "total", widthPercent: 17, align: "right" },
       ];
     }
   }
 
-  // 5. Detect Metadata Layout & Exact Field Labels from Pre-Items Blocks
-  let metaLayout: "boxed-table" | "two-column" = "two-column";
+  // 5. Inspect Post-Items Blocks for Standalone "TOTAL AMOUNT" Row + Post-Table Paragraphs
+  const postStartIdx =
+    consumedBodyTableIdx >= 0
+      ? consumedBodyTableIdx + 1
+      : itemsTableIndexInAll >= 0
+      ? itemsTableIndexInAll + 1
+      : allBlocks.length;
+
+  const rawPostBlocks = allBlocks.slice(postStartIdx);
+  const consumedPostIndices = new Set<number>();
+
+  // Detect standalone "TOTAL AMOUNT" + boxed cell right after the items table (like NEC's template!)
+  if (!totalsInTable) {
+    for (let i = 0; i < Math.min(3, rawPostBlocks.length); i++) {
+      const b = rawPostBlocks[i];
+      const txt =
+        b.kind === "p"
+          ? b.p.text.trim()
+          : b.tbl.rows
+              .map((r) => r.cells.map((c) => c.text.trim()).filter(Boolean).join(" "))
+              .join(" ")
+              .trim();
+
+      const cleanedTotal = txt.replace(/[\d.,Rs$PKR\s:|-]+$/i, "").trim();
+      if (
+        /^(?:total\s*amount|grand\s*total|net\s*amount|total\s*payable|total)$/i.test(
+          cleanedTotal
+        )
+      ) {
+        totalsStyle = "standalone-amount-box";
+        grandTotalLabel = cleanedTotal.toUpperCase();
+        consumedPostIndices.add(i);
+        break;
+      }
+    }
+  }
+
+  // 6. Build Exact Pre-Table & Post-Table Rich Paragraph Flows
+  let hasPreMetaTable = false;
+  let metaLayout: "boxed-table" | "two-column" | "att-block" = "two-column";
   let buyerHeadingLabel =
     detectedDocType === "dc"
       ? "DELIVER TO"
@@ -984,12 +1297,7 @@ export async function parseDocxFile(
       : detectedDocType === "invoice"
       ? "Invoice No:"
       : "Quotation No:";
-  let dateLabel =
-    detectedDocType === "dc"
-      ? "Delivery Date:"
-      : detectedDocType === "invoice"
-      ? "Invoice Date:"
-      : "Issue Date:";
+  let dateLabel = "Date:";
   let poLabel = "P.O. / Ref No:";
   let dueOrValidLabel =
     detectedDocType === "dc"
@@ -998,71 +1306,264 @@ export async function parseDocxFile(
       ? "Due Date:"
       : "Valid Until:";
 
-  for (const b of preItemsBlocks) {
+  const preTableParagraphs: DocxRichParagraph[] = [];
+  const headerImages: DocxEmbeddedImage[] = [];
+  let inRecipientSection = false;
+  const recipientLinesText: string[] = [];
+
+  for (let i = 0; i < preItemsBlocks.length; i++) {
+    const b = preItemsBlocks[i];
+
     if (b.kind === "tbl") {
+      // Check if this pre-table is a pure image letterhead table vs a Bill-To / Metadata table
+      const tblImages = b.tbl.rows.flatMap((r) => r.cells.flatMap((c) => c.images));
       const tblText = b.tbl.rows
-        .map((r) => r.cells.map((c) => c.text).join(" "))
-        .join("\n");
+        .map((r) => r.cells.map((c) => c.text.trim()).filter(Boolean).join(" "))
+        .join("\n")
+        .trim();
+
+      if (tblImages.length > 0 && tblText.length < 40) {
+        headerImages.push(...tblImages);
+        preTableParagraphs.push({
+          id: `pre_img_tbl_${i}`,
+          text: "",
+          role: "banner-only",
+          images: tblImages,
+          align: "center",
+        });
+        if (!/\b(?:ref\.?|date\.?)\b/i.test(tblText)) continue;
+      }
+
       if (
-        /\b(?:bill\s*to|invoice\s*to|customer|client|buyer|consignee|m\/s|deliver\s*to|invoice\s*no|quotation\s*no|challan\s*no|date)\b/i.test(
+        /\b(?:bill\s*to|billed\s*to|invoice\s*to|customer|client|buyer|consignee|deliver\s*to|invoice\s*no|quotation\s*no|challan\s*no)\b/i.test(
           tblText
-        )
+        ) &&
+        b.tbl.rows[0]?.cells.length >= 2
       ) {
-        if (b.tbl.borderStyle === "full-grid") {
-          metaLayout = "boxed-table";
+        hasPreMetaTable = true;
+        metaLayout = b.tbl.borderStyle === "full-grid" ? "boxed-table" : "two-column";
+
+        const billM = tblText.match(
+          /\b(Bill\s*To|Billed\s*To|Invoice\s*To|Quotation\s*For|Prepared\s*For|Customer\s*Details|Consignee|Deliver\s*To|M\/s\.?)\b/i
+        );
+        if (billM) buyerHeadingLabel = billM[1].toUpperCase();
+
+        const docNoM = tblText.match(
+          /\b((?:Tax\s*)?Invoice\s*(?:No\.?|#)|Quotation\s*(?:No\.?|Ref)|Challan\s*(?:No\.?|#)|DC\s*(?:No\.?|#))\s*:?/i
+        );
+        if (docNoM) docNoLabel = `${docNoM[1].replace(/:$/, "").trim()}:`;
+
+        const dateM = tblText.match(
+          /\b((?:Invoice|Quotation|Issue|Delivery|Dispatch|Billing)\s*Date|Dated|Date)\s*:?/i
+        );
+        if (dateM) dateLabel = `${dateM[1].replace(/:$/, "").trim()}:`;
+
+        const poM = tblText.match(
+          /\b(P\.?O\.?\s*(?:No\.?|#)|Purchase\s*Order|Order\s*Ref)\s*:?/i
+        );
+        if (poM) poLabel = `${poM[1].replace(/:$/, "").trim()}:`;
+        continue;
+      }
+
+      // Otherwise flatten small borderless header/ref table cells into paragraphs
+      for (const r of b.tbl.rows) {
+        const joinedCells = r.cells
+          .map((c) => c.text.trim())
+          .filter(Boolean)
+          .join("\t");
+        const rowImgs = r.cells.flatMap((c) => c.images);
+        if (rowImgs.length > 0) headerImages.push(...rowImgs);
+        if (joinedCells || rowImgs.length > 0) {
+          preTableParagraphs.push(
+            classifyPreParagraph(
+              {
+                text: joinedCells,
+                rawTextWithLeadingSpaces: joinedCells,
+                align: "left",
+                bold: r.cells.some((c) => c.bold),
+                italic: false,
+                underline: false,
+                fontSizeHalfPt: 22,
+                indentPx: 0,
+                hasBorder: false,
+                hasBottomBorder: false,
+                images: rowImgs,
+              },
+              `pre_tbl_row_${i}`,
+              () => inRecipientSection,
+              (v) => {
+                inRecipientSection = v;
+              },
+              recipientLinesText
+            )
+          );
         }
       }
+      continue;
+    }
+
+    // Regular paragraph
+    if (b.p.images.length > 0) {
+      headerImages.push(...b.p.images);
+    }
+    preTableParagraphs.push(
+      classifyPreParagraph(
+        b.p,
+        `pre_p_${i}`,
+        () => inRecipientSection,
+        (v) => {
+          inRecipientSection = v;
+        },
+        recipientLinesText
+      )
+    );
+  }
+
+  // Assign specific recipientField slots ("att", "role", "company") across consecutive recipient lines
+  const recipientParas = preTableParagraphs.filter(
+    (p) => p.role === "recipient-line"
+  );
+  let extractedClient: ImportedDocxBlueprint["extractedClient"];
+  if (recipientParas.length > 0) {
+    metaLayout = "att-block";
+    if (recipientParas.length === 1) {
+      const raw = recipientParas[0].text.replace(/^(?:att|attn|attention|to|m\/s)\.?\s*:?\s*/i, "").trim();
+      recipientParas[0].recipientField = /^att/i.test(recipientParas[0].text)
+        ? "att"
+        : "company";
+      extractedClient = {
+        contactPerson: /^att/i.test(recipientParas[0].text) ? raw : undefined,
+        companyName: !/^att/i.test(recipientParas[0].text) ? raw : undefined,
+        name: raw,
+      };
+    } else if (recipientParas.length === 2) {
+      const l0 = recipientParas[0].text.replace(/^(?:att|attn|attention|to)\.?\s*:?\s*/i, "").trim();
+      const l1 = recipientParas[1].text.trim();
+      recipientParas[0].recipientField = "att";
+      recipientParas[1].recipientField = "company";
+      extractedClient = {
+        contactPerson: l0,
+        companyName: l1,
+        name: l1,
+      };
+    } else {
+      const l0 = recipientParas[0].text.replace(/^(?:att|attn|attention|to)\.?\s*:?\s*/i, "").trim();
+      const l1 = recipientParas[1].text.trim();
+      const l2 = recipientParas[2].text.trim();
+      recipientParas[0].recipientField = "att";
+      recipientParas[1].recipientField = "role";
+      recipientParas[2].recipientField = "company";
+      for (let k = 3; k < recipientParas.length; k++) {
+        recipientParas[k].recipientField = "extra";
+      }
+      extractedClient = {
+        contactPerson: l0,
+        designation: l1,
+        companyName: l2,
+        name: l2,
+      };
     }
   }
 
-  const preText = preItemsBlocks
-    .map((b) =>
-      b.kind === "p"
-        ? b.p.text
-        : b.tbl.rows.map((r) => r.cells.map((c) => c.text).join("\n")).join("\n")
-    )
-    .join("\n");
-
-  const billLabelMatch = preText.match(
-    /\b(Bill\s*To|Invoice\s*To|Billed\s*To|Quotation\s*For|Prepared\s*For|Customer\s*Details|Client\s*Details|Consignee|Deliver\s*To|Ship\s*To|M\/s\.?)\b/i
+  // Determine if the template uses a full-width banner image letterhead (like NEC!)
+  const hasBannerImage = headerImages.some(
+    (img) => img.isBanner || (img.widthPx && img.widthPx >= 240)
   );
-  if (billLabelMatch) {
-    buyerHeadingLabel = billLabelMatch[1].toUpperCase();
+  const nonRoleStaticHeaderLines = preTableParagraphs.filter(
+    (p) => p.role === "static" && p.text.length > 0
+  );
+  if (hasBannerImage && nonRoleStaticHeaderLines.length === 0) {
+    headerLayout = "image-letterhead";
+  } else {
+    const topPs = preItemsBlocks
+      .filter((b): b is { kind: "p"; p: XmlParagraph } => b.kind === "p" && Boolean(b.p.text))
+      .slice(0, 4);
+    if (topPs.length >= 2 && topPs.filter((tp) => tp.p.align === "center").length >= 2) {
+      headerLayout = "center";
+    } else if (topPs[0]?.p.bgColor && isDarkColor(topPs[0].p.bgColor)) {
+      headerLayout = "banner";
+    }
   }
 
-  const docNoMatch = preText.match(
-    /\b((?:Tax\s*)?Invoice\s*(?:No\.?|#|Number)|Quotation\s*(?:No\.?|#|Ref)|Quote\s*(?:No\.?|#)|(?:Delivery\s*)?Challan\s*(?:No\.?|#)|DC\s*(?:No\.?|#))\s*:?/i
+  // Build Post-Table Rich Paragraphs (preserving Note :, NAEEM ENGINEERING CONCERNS, ASIF YAR KHAN, THANKS, etc.)
+  const postTableParagraphs: DocxRichParagraph[] = [];
+  rawPostBlocks.forEach((b, idx) => {
+    if (consumedPostIndices.has(idx)) return;
+    if (b.kind === "p") {
+      const t = b.p.text.trim();
+      const isNote = /^(?:note|notes|remarks)\s*:?/i.test(t);
+      postTableParagraphs.push({
+        id: `post_p_${idx}`,
+        text: t,
+        role: isNote ? "note-line" : "static",
+        align: b.p.align || "left",
+        bold: b.p.bold,
+        italic: b.p.italic,
+        underline: b.p.underline,
+        fontSizePt: Math.max(9, Math.round(b.p.fontSizeHalfPt / 2)),
+        textColor:
+          b.p.textColor && !isAchromaticGray(b.p.textColor) && getLuminance(b.p.textColor) < 0.6
+            ? b.p.textColor
+            : "#0F172A",
+        indentPx: b.p.indentPx,
+        images: b.p.images.length > 0 ? b.p.images : undefined,
+      });
+    } else {
+      for (const r of b.tbl.rows) {
+        const line = r.cells
+          .map((c) => c.text.trim())
+          .filter(Boolean)
+          .join("    ");
+        if (line) {
+          postTableParagraphs.push({
+            id: `post_tbl_${idx}_${postTableParagraphs.length}`,
+            text: line,
+            role: "static",
+            align: "left",
+            bold: r.cells.some((c) => c.bold),
+            fontSizePt: 10,
+            textColor: "#0F172A",
+          });
+        }
+      }
+    }
+  });
+
+  // 7. Feature Flags Actually Present in This .docx (NEVER invent boilerplate absent from the .docx!)
+  const hasTaxInTemplate =
+    /\b(?:sales\s*tax|gst|vat|tax\s*amount|tax\s*@|\d+%\s*tax)\b/i.test(fullText);
+  const hasAmountInWordsInTemplate =
+    /\b(?:amount\s*in\s*words|in\s*words|rupees\s+only)\b/i.test(fullText);
+  const logoDataUrl = headerImages[0]?.dataUrl || allMediaDataUrls[0];
+
+  const extractedCompany = extractCompanyAndTerms(
+    preItemsBlocks,
+    footerBlocks,
+    fullText,
+    fileName,
+    recipientLinesText,
+    logoDataUrl
   );
-  if (docNoMatch) {
-    docNoLabel = `${docNoMatch[1].replace(/:$/, "").trim()}:`;
-  }
 
-  const dateLabelMatch = preText.match(
-    /\b((?:Invoice|Quotation|Issue|Delivery|Dispatch|Billing)\s*Date|Dated)\s*:?/i
-  );
-  if (dateLabelMatch) {
-    dateLabel = `${dateLabelMatch[1].replace(/:$/, "").trim()}:`;
-  }
+  const hasBankDetailsInTemplate = Boolean(extractedCompany.bankDetails?.bankName);
+  const signatureColumns = extractSignatureLabels(rawPostBlocks);
+  const hasExplicitSignatureRow = signatureColumns.length >= 2;
 
-  const poLabelMatch = preText.match(
-    /\b(P\.?O\.?\s*(?:No\.?|#|Number)|Purchase\s*Order|Order\s*Ref|Customer\s*Ref)\s*:?/i
-  );
-  if (poLabelMatch) {
-    poLabel = `${poLabelMatch[1].replace(/:$/, "").trim()}:`;
-  }
-
-  // 6. Extract Company Info, Bank Details, Terms, Signatures & Footer
-  const extractedCompany = extractCompanyAndTerms(allBlocks, footerBlocks, fullText, logoDataUrl);
-
-  const postItemsBlocks =
-    itemsTableIndexInAll >= 0 ? allBlocks.slice(itemsTableIndexInAll + 1) : [];
-  const signatureColumns = extractSignatureLabels(postItemsBlocks, detectedDocType);
+  // Decide whether to use exact paragraph flow (for letterheads/ATT blocks like NEC) vs structured corporate grid
+  const preserveExactFlow =
+    headerLayout === "image-letterhead" ||
+    metaLayout === "att-block" ||
+    hasSplitHeaderTable ||
+    tallFramedBodyBox ||
+    totalsStyle === "standalone-amount-box";
 
   const footerLines = footerBlocks
     .flatMap((b) =>
       b.kind === "p"
         ? [b.p.text]
-        : b.tbl.rows.map((r) => r.cells.map((c) => c.text).filter(Boolean).join("  •  "))
+        : b.tbl.rows.map((r) =>
+            r.cells.map((c) => c.text).filter(Boolean).join("  •  ")
+          )
     )
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
@@ -1074,6 +1575,11 @@ export async function parseDocxFile(
     titleStyle,
     titleAlignment,
     logoDataUrl,
+    headerImages,
+    preserveExactFlow,
+    hasPreMetaTable,
+    preTableParagraphs,
+    postTableParagraphs,
     metaLayout,
     buyerHeadingLabel,
     docNoLabel,
@@ -1085,13 +1591,21 @@ export async function parseDocxFile(
     tableHeaderBg,
     tableHeaderTextColor,
     tableStripedRows,
+    hasSplitHeaderTable,
+    tallFramedBodyBox,
     columns,
     totalsInTable,
+    totalsStyle,
+    hasTaxInTemplate,
+    hasAmountInWordsInTemplate,
+    hasBankDetailsInTemplate,
+    hasExplicitSignatureRow,
     subtotalLabel,
     discountLabel,
     taxLabel,
     grandTotalLabel,
     amountInWordsLabel: "Amount in Words:",
+    extractedClient,
     signatureColumns,
     footerLines,
   };
@@ -1124,51 +1638,224 @@ export async function parseDocxFile(
   };
 }
 
+function classifyPreParagraph(
+  p: XmlParagraph,
+  id: string,
+  getInRecipient: () => boolean,
+  setInRecipient: (v: boolean) => void,
+  recipientLinesText: string[]
+): DocxRichParagraph {
+  const t = p.text.trim();
+  const safeTextColor =
+    p.textColor && !isAchromaticGray(p.textColor) && getLuminance(p.textColor) < 0.65
+      ? p.textColor
+      : "#0F172A";
+
+  if (!t && p.images.length > 0) {
+    return {
+      id,
+      text: "",
+      role: "banner-only",
+      align: p.align || "center",
+      images: p.images,
+    };
+  }
+
+  if (DOC_TITLE_REGEX.test(t)) {
+    setInRecipient(false);
+    return {
+      id,
+      text: t.toUpperCase(),
+      role: "doc-title",
+      align: p.align || "center",
+      bold: true,
+      underline: p.underline || (!p.bgColor && !p.hasBorder),
+      fontSizePt: Math.max(14, Math.round(p.fontSizeHalfPt / 2)),
+      textColor: p.bgColor && isDarkColor(p.bgColor) ? "#FFFFFF" : safeTextColor,
+      bgColor: p.bgColor,
+      hasBoxBorder: p.hasBorder && !p.hasBottomBorder,
+      hasBottomBorder: p.hasBottomBorder,
+      images: p.images.length > 0 ? p.images : undefined,
+    };
+  }
+
+  // Ref + Date on one line OR Ref line (e.g. "Ref. 22-12-165.nec     Date. 22/12/2023" or "Ref. 22-12-165.nec")
+  const hasRefPrefix =
+    /^(?:ref\.?|ref\s*no\.?|reference\s*no\.?|quotation\s*(?:no|ref)\.?|invoice\s*no\.?|challan\s*no\.?|dc\s*no\.?)\s*[:.]?/i.test(
+      t
+    );
+  const hasDateToken = /\b(?:date\.?|dated)\s*[:.]?\s*\d{1,4}[/-]\d{1,2}[/-]\d{2,4}/i.test(
+    t
+  );
+
+  if (hasRefPrefix) {
+    const refPrefixMatch = t.match(
+      /^((?:ref\.?|ref\s*no\.?|reference\s*no\.?|quotation\s*(?:no|ref)\.?|invoice\s*no\.?|challan\s*no\.?|dc\s*no\.?)\s*[:.]?\s*)/i
+    );
+    const datePrefixMatch = t.match(/\b((?:date\.?|dated)\s*[:.]?\s*)/i);
+    const slashDate = /\d{1,2}\/\d{1,2}\/\d{2,4}/.test(t);
+
+    return {
+      id,
+      text: t,
+      role: "ref-and-date",
+      align: "left",
+      bold: p.bold,
+      fontSizePt: Math.max(10, Math.round(p.fontSizeHalfPt / 2)),
+      textColor: "#1E293B",
+      refPrefix: refPrefixMatch ? refPrefixMatch[1] : "Ref. ",
+      datePrefix: datePrefixMatch ? datePrefixMatch[1] : "Date. ",
+      dateFormat: slashDate || /^ref\./i.test(t) ? "DMY_SLASH" : "ISO",
+      images: p.images.length > 0 ? p.images : undefined,
+    };
+  }
+
+  if (hasDateToken && t.length < 35) {
+    return {
+      id,
+      text: t,
+      role: "date-only",
+      align: p.align || "right",
+      bold: p.bold,
+      fontSizePt: Math.max(10, Math.round(p.fontSizeHalfPt / 2)),
+      textColor: "#1E293B",
+      datePrefix: "Date. ",
+      dateFormat: /\//.test(t) ? "DMY_SLASH" : "ISO",
+    };
+  }
+
+  // Recipient / Attention block ("ATT: MR AFTAB SAB", "TO:", "M/S", plus following lines before QUOTATION)
+  if (/^(?:att|attn|attention|to|m\/s|bill\s*to|consignee)\b\s*[.:]?/i.test(t)) {
+    setInRecipient(true);
+    recipientLinesText.push(t);
+    return {
+      id,
+      text: t,
+      role: "recipient-line",
+      align: p.align || "left",
+      bold: p.bold,
+      underline: p.underline,
+      fontSizePt: Math.max(10, Math.round(p.fontSizeHalfPt / 2)),
+      textColor: "#000000",
+      indentPx: p.indentPx,
+    };
+  }
+
+  if (getInRecipient() && t.length <= 75) {
+    recipientLinesText.push(t);
+    return {
+      id,
+      text: t,
+      role: "recipient-line",
+      align: p.align || "left",
+      bold: p.bold,
+      underline: p.underline,
+      fontSizePt: Math.max(10, Math.round(p.fontSizeHalfPt / 2)),
+      textColor: "#000000",
+      indentPx: p.indentPx,
+    };
+  }
+
+  return {
+    id,
+    text: t,
+    role: "static",
+    align: p.align || "left",
+    bold: p.bold,
+    italic: p.italic,
+    underline: p.underline,
+    fontSizePt: Math.max(10, Math.round(p.fontSizeHalfPt / 2)),
+    textColor: safeTextColor,
+    bgColor: p.bgColor,
+    indentPx: p.indentPx,
+    images: p.images.length > 0 ? p.images : undefined,
+  };
+}
+
+function isNonCompanyLine(line: string, recipientLines: string[]): boolean {
+  const l = line.trim();
+  if (!l || l.length < 3 || l.length > 85) return true;
+  if (DOC_TITLE_REGEX.test(l)) return true;
+  if (recipientLines.some((rl) => rl.toLowerCase() === l.toLowerCase())) return true;
+  if (
+    /^(?:ref\.?\b|ref\s*[:#]|reference\b|date\.?\b|dated\b|att\.?\b|attn\.?\b|attention\b|to\s*:|m\/s\b|bill\s*to\b|billed\s*to\b|invoice\s*(?:to|no|date|#)|quotation\s*(?:for|no|date|#|ref)|challan\s*(?:no|date)|ntn\b|strn\b|tel\b|phone\b|email\b|customer\b|buyer\b|consignee\b|note\s*:?|notes\s*:?|remarks\s*:?|thanks\b|thank\s*you\b|total\b|sub\s*total\b|s\/no\b|s\.no\b|sr\.?#?\b|description\b|item\s*description\b|particulars\b|qty\b|qnty\b|quantity\b|rate\b|unit\s*price\b|price\b|amount\b|uom\b|unit\b|discount\b|tax\b|prepared\s*by\b|authorized\b|approved\s*by\b|dispatched\s*by\b|received\s*by\b|driver\b)/i.test(
+      l
+    )
+  ) {
+    return true;
+  }
+  if (/\{\{.*\}\}/.test(l)) return true;
+  return false;
+}
+
 function extractCompanyAndTerms(
-  allBlocks: DocBlock[],
+  preItemsBlocks: DocBlock[],
   footerBlocks: DocBlock[],
   fullText: string,
+  fileName: string | undefined,
+  recipientLines: string[],
   logoDataUrl?: string
 ): Partial<CompanyProfile> {
-  const candidateHeaderLines: string[] = [];
-
-  for (const b of allBlocks.slice(0, 8)) {
-    if (b.kind === "p") {
-      candidateHeaderLines.push(...b.p.text.split("\n").map((l) => l.trim()));
-    } else {
+  const topLines: string[] = [];
+  for (const b of preItemsBlocks.slice(0, 8)) {
+    if (b.kind === "p" && b.p.text) {
+      topLines.push(...b.p.text.split("\n").map((l) => l.trim()));
+    } else if (b.kind === "tbl") {
       for (const r of b.tbl.rows.slice(0, 2)) {
         for (const c of r.cells) {
-          candidateHeaderLines.push(...c.lines.map((l) => l.trim()));
+          topLines.push(...c.lines.map((l) => l.trim()));
         }
       }
     }
   }
 
-  const filteredTopLines = candidateHeaderLines.filter(
-    (l) =>
-      l.length >= 3 &&
-      l.length <= 85 &&
-      !DOC_TITLE_REGEX.test(l) &&
-      !/^(?:bill\s*to|invoice\s*(?:to|no|date|#)|quotation\s*(?:for|no|date|#)|challan\s*(?:no|date)|date\s*:|ntn\s*:|strn\s*:|tel\s*:|phone\s*:|email\s*:|m\/s\b|customer\b|buyer\b)/i.test(
-        l
-      ) &&
-      !/\{\{.*\}\}/.test(l)
+  const allDocLines = fullText
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const cleanTopCandidates = topLines.filter(
+    (l) => !isNonCompanyLine(l, recipientLines)
+  );
+  const cleanAllCandidates = allDocLines.filter(
+    (l) => !isNonCompanyLine(l, recipientLines)
   );
 
-  const companyName = filteredTopLines[0] || "Your Business Profile";
-  const secondLine = filteredTopLines[1] || "";
+  const BUSINESS_ENTITY_REGEX =
+    /\b(?:engineering|concerns|industries|industrial|systems|solutions|enterprises|traders|trading|corporation|corp|company|co\.|ltd|limited|pvt|private|services|works|mills|technologies|tech|group|associates|international|constructors|builders|motors|pharma|chemicals|logistics)\b/i;
+
+  // 1. Prefer top line with business entity keyword, else top candidate, else bottom sign-off business entity (like "NAEEM ENGINEERING CONCERNS"!)
+  const topEntity = cleanTopCandidates.find((l) => BUSINESS_ENTITY_REGEX.test(l));
+  const anyEntity = cleanAllCandidates.find(
+    (l) => BUSINESS_ENTITY_REGEX.test(l) && !/\|/.test(l) && l.length <= 60
+  );
+
+  const cleanStem = (fileName || "")
+    .replace(/\.docx?$/i, "")
+    .replace(/\b(?:quotation|invoice|tax|delivery|challan|dc|template|format|copy|final|\d+)\b/gi, " ")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const companyName =
+    topEntity ||
+    cleanTopCandidates[0] ||
+    anyEntity ||
+    (cleanStem.length >= 3 ? cleanStem : "Business Profile");
+
+  const secondTop = cleanTopCandidates.find((l) => l !== companyName) || "";
   const tagline =
-    secondLine &&
-    secondLine.length <= 75 &&
+    secondTop &&
+    secondTop.length <= 75 &&
     !/\b(?:plot|street|road|suite|office|floor|lahore|karachi|islamabad|\d{4,})\b/i.test(
-      secondLine
+      secondTop
     )
-      ? secondLine
+      ? secondTop
       : "";
 
-  const addressLine = filteredTopLines.find(
-    (l, i) =>
-      i > 0 &&
+  const addressLine = cleanTopCandidates.find(
+    (l) =>
+      l !== companyName &&
       l !== tagline &&
       /\b(?:plot|street|st\.?|road|rd\.?|avenue|ave|phase|sector|block|suite|office|floor|plaza|building|industrial\s+(?:area|estate|zone)|estate|town|city|lahore|karachi|islamabad|rawalpindi|faisalabad|multan|peshawar)\b/i.test(
         l
@@ -1198,7 +1885,7 @@ function extractCompanyAndTerms(
     /\b(?:https?:\/\/|www\.)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/i
   );
 
-  // Bank Details Extraction
+  // Bank Details
   const bankNameMatch = combinedText.match(
     /\b([A-Z][A-Za-z& ]+(?:Bank|Islamic|Microfinance)(?:\s+Ltd\.?|\s+Limited)?)\b/
   );
@@ -1220,22 +1907,20 @@ function extractCompanyAndTerms(
         }
       : undefined;
 
-  // Terms & Notes Extraction
-  const lines = fullText
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  // Extract ONLY terms & notes that actually exist in the .docx (never invent boilerplate!)
   const defaultTerms: string[] = [];
   let inTermsSection = false;
 
-  for (const line of lines) {
-    if (/^(?:terms\s*(?:&|and)\s*conditions|terms\s*:|conditions\s*:)/i.test(line)) {
+  for (const line of allDocLines) {
+    if (
+      /^(?:terms\s*(?:&|and)\s*conditions|terms\s*:|conditions\s*:)/i.test(line)
+    ) {
       inTermsSection = true;
       continue;
     }
     if (inTermsSection) {
       if (
-        /^(?:authorized|prepared\s*by|signature|received\s*by|thank\s*you)/i.test(
+        /^(?:authorized|prepared\s*by|signature|received\s*by|thank\s*you|thanks\b)/i.test(
           line
         )
       ) {
@@ -1246,7 +1931,7 @@ function extractCompanyAndTerms(
         defaultTerms.push(line.replace(/^(?:\d+[.)]|[-•*])\s*/, ""));
       }
     } else if (
-      /\b(?:validity|payment\s*terms|advance|warranty|goods\s*once\s*sold|delivery\s*within)\b/i.test(
+      /\b(?:validity\s*:|payment\s*terms\s*:|payment\s*due\s+within|warranty\s*:|delivery\s*within)\b/i.test(
         line
       ) &&
       line.length <= 160
@@ -1255,9 +1940,13 @@ function extractCompanyAndTerms(
     }
   }
 
-  const noteLine = lines.find((l) =>
-    /\b(?:thank\s*you\s*for|please\s*feel\s*free|note\s*:|remarks\s*:)/i.test(l)
+  let extractedNote = "";
+  const noteLine = allDocLines.find((l) =>
+    /^(?:note|notes|remarks)\s*:/i.test(l)
   );
+  if (noteLine) {
+    extractedNote = noteLine.replace(/^(?:note|notes|remarks)\s*:\s*/i, "").trim();
+  }
 
   return {
     name: companyName,
@@ -1272,27 +1961,28 @@ function extractCompanyAndTerms(
     strnNumber: strnMatch ? strnMatch[1].trim() : undefined,
     bankDetails,
     defaultTerms:
-      defaultTerms.length > 0 ? Array.from(new Set(defaultTerms)).slice(0, 6) : undefined,
-    defaultNotes: noteLine ? noteLine.replace(/^(?:note|remarks)\s*:\s*/i, "") : undefined,
+      defaultTerms.length > 0
+        ? Array.from(new Set(defaultTerms)).slice(0, 6)
+        : [],
+    defaultNotes: extractedNote,
   };
 }
 
-function extractSignatureLabels(
-  postItemsBlocks: DocBlock[],
-  docType: DocumentType
-): string[] {
+function extractSignatureLabels(postItemsBlocks: DocBlock[]): string[] {
   const found: string[] = [];
   for (const b of postItemsBlocks) {
     const texts =
       b.kind === "p"
         ? [b.p.text]
-        : b.tbl.rows.flatMap((r) => r.cells.map((c) => c.lines[c.lines.length - 1] || c.text));
+        : b.tbl.rows.flatMap((r) =>
+            r.cells.map((c) => c.lines[c.lines.length - 1] || c.text)
+          );
     for (const t of texts) {
       const clean = t.replace(/[_\-.]{3,}/g, "").trim();
       if (
         clean.length >= 4 &&
         clean.length <= 36 &&
-        /\b(?:prepared\s*by|checked\s*by|approved\s*by|authorized\s*sign(?:atory|ature)|receiver(?:'s)?\s*sign(?:ature)?|received\s*by|dispatched\s*by|driver(?:'s)?\s*sign(?:ature)?|customer\s*sign(?:ature)?|for\s+[A-Z])/i.test(
+        /\b(?:prepared\s*by|checked\s*by|approved\s*by|authorized\s*sign(?:atory|ature)|receiver(?:'s)?\s*sign(?:ature)?|received\s*by|dispatched\s*by|driver(?:'s)?\s*sign(?:ature)?|customer\s*sign(?:ature)?)\b/i.test(
           clean
         )
       ) {
@@ -1301,13 +1991,7 @@ function extractSignatureLabels(
     }
   }
 
-  const unique = Array.from(new Set(found)).slice(0, 3);
-  if (unique.length >= 2) return unique;
-
-  if (docType === "dc") {
-    return ["Prepared / Dispatched By", "Carrier / Driver", "Received By (Sign & Stamp)"];
-  }
-  return ["Prepared By", "Authorized Signatory"];
+  return Array.from(new Set(found)).slice(0, 3);
 }
 
 /**
@@ -1344,7 +2028,7 @@ export function buildImportedTemplateAndCompany(
       }
     : {
         id: companyId,
-        name: parsed.extractedCompany.name || "Imported Business Profile",
+        name: parsed.extractedCompany.name || "Business Profile",
         tagline: parsed.extractedCompany.tagline || "",
         logoUrl: parsed.extractedCompany.logoUrl,
         email: parsed.extractedCompany.email || "",
@@ -1357,28 +2041,26 @@ export function buildImportedTemplateAndCompany(
         strnNumber: parsed.extractedCompany.strnNumber || "",
         bankDetails: parsed.extractedCompany.bankDetails,
         signatoryTitle: "Authorized Signatory",
-        defaultNotes:
-          parsed.extractedCompany.defaultNotes ||
-          "Thank you for your valued business.",
-        defaultTerms: parsed.extractedCompany.defaultTerms || [
-          "Payment due as per agreed commercial terms.",
-          "Please quote the document reference number on all correspondence.",
-        ],
+        defaultNotes: parsed.extractedCompany.defaultNotes ?? "",
+        defaultTerms: parsed.extractedCompany.defaultTerms ?? [],
         defaultCurrency: "PKR",
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
 
+  const adjustedHeading =
+    options?.overrideDocType &&
+    options.overrideDocType !== parsed.detectedDocType
+      ? targetDocType === "dc"
+        ? "DELIVERY CHALLAN"
+        : targetDocType === "invoice"
+        ? "INVOICE"
+        : "QUOTATION"
+      : parsed.blueprint.headingTitle;
+
   const adjustedBlueprint: ImportedDocxBlueprint = {
     ...parsed.blueprint,
-    headingTitle:
-      options?.overrideDocType && options.overrideDocType !== parsed.detectedDocType
-        ? targetDocType === "dc"
-          ? "DELIVERY CHALLAN"
-          : targetDocType === "invoice"
-          ? "TAX INVOICE"
-          : "QUOTATION"
-        : parsed.blueprint.headingTitle,
+    headingTitle: adjustedHeading,
   };
 
   const roles = new Set(adjustedBlueprint.columns.map((c) => c.role));
@@ -1387,13 +2069,13 @@ export function buildImportedTemplateAndCompany(
   const template: TemplateTheme = {
     id: templateId,
     name: baseComp
-      ? `${company.name} — ${typeLabel} Template`
+      ? `${company.name} — ${typeLabel} (.docx)`
       : parsed.suggestedTemplateName,
     description: `Uploaded ${typeLabel} template from "${
       options?.fileName || "document.docx"
-    }" — preserves ${adjustedBlueprint.columns.length} table columns (${adjustedBlueprint.columns
+    }" — preserves ${adjustedBlueprint.columns.length} columns (${adjustedBlueprint.columns
       .map((c) => c.headerText)
-      .join(", ")}), headings & formatting.`,
+      .join(" | ")}), letterhead & layout.`,
     companyId: company.id,
     targetDocType,
     isCustomImported: true,
@@ -1402,17 +2084,22 @@ export function buildImportedTemplateAndCompany(
     secondaryColor: "#0f172a",
     accentColor: parsed.primaryColor,
     fontFamily: parsed.fontFamily,
-    showLogo: Boolean(company.logoUrl || adjustedBlueprint.logoDataUrl || true),
+    showLogo: true,
     showItemCode: roles.has("itemCode"),
     showSpecifications: roles.has("specification") || roles.has("description"),
     showUnit: roles.has("unit"),
     showLineDiscount: roles.has("discount"),
     showLineTax: roles.has("tax"),
-    showAmountInWords: targetDocType !== "dc",
-    showBankDetails:
-      targetDocType === "invoice" || Boolean(company.bankDetails?.bankName),
-    showSignatureStamp: true,
-    showTerms: targetDocType !== "dc" || Boolean(parsed.extractedCompany.defaultTerms?.length),
+    showAmountInWords: Boolean(adjustedBlueprint.hasAmountInWordsInTemplate),
+    showBankDetails: Boolean(adjustedBlueprint.hasBankDetailsInTemplate),
+    showSignatureStamp: Boolean(
+      adjustedBlueprint.hasExplicitSignatureRow ||
+        !adjustedBlueprint.preserveExactFlow
+    ),
+    showTerms: Boolean(
+      parsed.extractedCompany.defaultTerms &&
+        parsed.extractedCompany.defaultTerms.length > 0
+    ),
     docxBlueprint: adjustedBlueprint,
     importedMetadata: {
       sourceFileName: options?.fileName || "template.docx",
@@ -1422,7 +2109,6 @@ export function buildImportedTemplateAndCompany(
     },
   };
 
-  // Link this uploaded template slot directly onto the company profile
   company.linkedTemplates = {
     ...(company.linkedTemplates || {}),
     [targetDocType]: template.id,

@@ -30,15 +30,59 @@ export interface DocxTableColumn {
   defaultValue?: string;
 }
 
+export interface DocxEmbeddedImage {
+  dataUrl: string;
+  widthPx?: number;
+  heightPx?: number;
+  align?: "left" | "center" | "right";
+  isBanner?: boolean;
+}
+
+export interface DocxRichParagraph {
+  id: string;
+  text: string;
+  role:
+    | "banner-only"
+    | "ref-and-date"
+    | "ref-only"
+    | "date-only"
+    | "recipient-line"
+    | "doc-title"
+    | "note-line"
+    | "static";
+  align?: "left" | "center" | "right";
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  fontSizePt?: number;
+  textColor?: string;
+  bgColor?: string;
+  indentPx?: number;
+  hasBoxBorder?: boolean;
+  hasBottomBorder?: boolean;
+  images?: DocxEmbeddedImage[];
+  refPrefix?: string;
+  datePrefix?: string;
+  dateFormat?: "DMY_SLASH" | "DMY_DASH" | "ISO";
+  recipientField?: "att" | "role" | "company" | "extra";
+}
+
 export interface ImportedDocxBlueprint {
   headingTitle: string;
-  headerLayout: "center" | "split" | "banner";
+  headerLayout: "center" | "split" | "banner" | "image-letterhead";
   titleStyle: "banner" | "boxed" | "underlined" | "inline-right";
   titleAlignment: "left" | "center" | "right";
   logoDataUrl?: string;
+  headerImages?: DocxEmbeddedImage[];
   extraHeaderLines?: string[];
 
-  metaLayout: "boxed-table" | "two-column";
+  // Exact Word flow blocks (preserves real paragraph order, banners, ATT blocks, notes & sign-off lines)
+  preserveExactFlow?: boolean;
+  hasPreMetaTable?: boolean;
+  preTableParagraphs?: DocxRichParagraph[];
+  postTableParagraphs?: DocxRichParagraph[];
+
+  metaLayout: "boxed-table" | "two-column" | "att-block";
   buyerHeadingLabel: string;
   docNoLabel: string;
   dateLabel: string;
@@ -50,14 +94,29 @@ export interface ImportedDocxBlueprint {
   tableHeaderBg: string;
   tableHeaderTextColor: string;
   tableStripedRows?: boolean;
+  hasSplitHeaderTable?: boolean;
+  tallFramedBodyBox?: boolean;
   columns: DocxTableColumn[];
 
   totalsInTable: boolean;
+  totalsStyle?: "standalone-amount-box" | "in-table" | "summary-box";
+  hasTaxInTemplate?: boolean;
+  hasAmountInWordsInTemplate?: boolean;
+  hasBankDetailsInTemplate?: boolean;
+  hasExplicitSignatureRow?: boolean;
   subtotalLabel: string;
   discountLabel: string;
   taxLabel: string;
   grandTotalLabel: string;
   amountInWordsLabel: string;
+
+  extractedClient?: {
+    name?: string;
+    companyName?: string;
+    contactPerson?: string;
+    designation?: string;
+    address?: string;
+  };
 
   signatureColumns: string[];
   footerLines?: string[];

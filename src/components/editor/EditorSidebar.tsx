@@ -101,7 +101,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
       unitPrice: 0,
       discountPercent: 0,
       total: 0,
-      remarks: "Delivered in Good Order",
+      remarks: theme.isCustomImported ? "" : "Delivered in Good Order",
     };
     updateDoc({ items: [...doc.items, newItem] });
   };
