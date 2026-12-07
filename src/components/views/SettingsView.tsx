@@ -21,6 +21,7 @@ import {
   LogOut,
   Building2,
   Layers,
+  Trash2,
 } from "lucide-react";
 
 interface SettingsViewProps {
@@ -40,6 +41,7 @@ interface SettingsViewProps {
     invoiceNo?: string;
     dcNo?: string;
   }) => void;
+  onResetWorkspace?: () => Promise<void>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -55,8 +57,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSelectCurrency,
   onChangePreviewMode,
   onUpdateReferenceNumbers,
+  onResetWorkspace,
 }) => {
   const [user, setUser] = useState<any>(null);
+  const [isResetting, setIsResetting] = useState<boolean>(false);
+
+  const customTemplates = templates.filter((t) => Boolean(t.isCustomImported));
 
   useEffect(() => {
     setUser(getCurrentUser());
@@ -76,7 +82,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </h1>
           <p className="text-sm text-[#5B6777] mt-0.5">
             Configure separate reference number sequences (QT / INV / DC),
-            currency formatting, active business profile and cloud sync.
+            currency formatting, active business profile and workspace reset.
           </p>
         </div>
 
@@ -155,7 +161,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs pt-2 border-t border-slate-100">
-
             <div>
               <label className="block font-semibold text-slate-700 mb-1.5">
                 Default Currency
@@ -209,35 +214,51 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Building2 className="w-3.5 h-3.5 text-[#0D6E66]" />
                 <span>Active Company Profile</span>
               </label>
-              <select
-                value={activeCompany.id}
-                onChange={(e) => onSelectCompany(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
-              >
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              {companies.length > 0 ? (
+                <select
+                  value={activeCompany.id}
+                  onChange={(e) => onSelectCompany(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                >
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] text-slate-500">
+                  No companies added yet
+                </div>
+              )}
             </div>
 
             <div>
               <label className="font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-[#0D6E66]" />
-                <span>Active Document Template</span>
+                <span>Uploaded Document Template</span>
               </label>
-              <select
-                value={activeTemplate.id}
-                onChange={(e) => onSelectTemplate(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
-              >
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+              {customTemplates.length > 0 ? (
+                <select
+                  value={
+                    activeTemplate.isCustomImported
+                      ? activeTemplate.id
+                      : customTemplates[0].id
+                  }
+                  onChange={(e) => onSelectTemplate(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                >
+                  {customTemplates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] text-slate-500">
+                  No templates uploaded yet
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -253,8 +274,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <p className="text-xs text-[#5B6777]">
               {user && !user.isAnonymous
-                ? `Signed in as ${user.displayName || user.email}. Document sets (${savedCount}) and companies (${companies.length}) sync automatically.`
-                : `Currently using local browser & guest storage (${savedCount} saved sets, ${companies.length} companies). Sign in with Google to sync across devices.`}
+                ? `Signed in as ${user.displayName || user.email}. Document sets (${savedCount}), companies (${companies.length}), and uploaded templates (${customTemplates.length}) sync automatically.`
+                : `Workspace currently holds ${savedCount} saved sets, ${companies.length} companies, and ${customTemplates.length} uploaded templates. Sign in with Google to sync across devices.`}
             </p>
           </div>
 
@@ -284,7 +305,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           )}
         </div>
+
+        {/* 4. Reset Workspace (Fresh Start) */}
+        {onResetWorkspace && (
+          <div className="rounded-2xl bg-white border border-rose-200 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-600" />
+                <h2 className="font-outfit text-base font-bold text-slate-900">
+                  Fresh Start — Reset All Workspace Data
+                </h2>
+              </div>
+              <p className="text-xs text-[#5B6777]">
+                Deletes all companies, uploaded templates, and saved document
+                sets, and resets reference numbers back to QT-001, INV-001, and
+                DC-001.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              id="reset-workspace-btn"
+              disabled={isResetting}
+              onClick={async () => {
+                setIsResetting(true);
+                try {
+                  await onResetWorkspace();
+                } finally {
+                  setIsResetting(false);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs shadow-sm transition shrink-0 disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{isResetting ? "Resetting..." : "Delete All Data"}</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
 };
+

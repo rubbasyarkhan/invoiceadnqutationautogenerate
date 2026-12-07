@@ -262,3 +262,17 @@ export function normalizeManualReferenceNumber(
 
   return formatted;
 }
+
+/**
+ * Resets all reference number counters back to 0 so the next generated documents
+ * start cleanly at QT-001, INV-001, and DC-001.
+ */
+export function resetAllSequences(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(SEQUENCE_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+

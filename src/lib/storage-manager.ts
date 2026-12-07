@@ -12,17 +12,28 @@ import {
 } from "./firebase";
 import { doc, getDocs, collection, deleteDoc } from "firebase/firestore";
 
+import { resetAllSequences } from "./sequence-manager";
+
 const STORAGE_KEYS = {
   COMPANIES: "quotai_saved_companies",
   TEMPLATES: "quotai_saved_templates",
   DOCUMENTS: "quotai_saved_documents",
+  FRESH_START_EPOCH: "docset_fresh_start_epoch",
 };
 
-const LEGACY_SAMPLE_COMPANY_IDS = new Set(["comp_naim_eng", "comp_tech_sol"]);
+const FRESH_START_EPOCH_VALUE = "2026_12_07_clean_slate_v1";
+
+const PLACEHOLDER_COMPANY_IDS = new Set([
+  "comp_naim_eng",
+  "comp_tech_sol",
+  "comp_default",
+  "comp_empty",
+]);
 
 function cleanCompanyList(list: CompanyProfile[]): CompanyProfile[] {
-  const filtered = list.filter((c) => !LEGACY_SAMPLE_COMPANY_IDS.has(c.id));
-  return filtered.length > 0 ? filtered : DEFAULT_SAMPLE_COMPANIES;
+  return list.filter(
+    (c) => c && c.id && !PLACEHOLDER_COMPANY_IDS.has(c.id) && Boolean(c.name?.trim())
+  );
 }
 
 function sanitizeCustomTemplate(tpl: TemplateTheme): TemplateTheme {
@@ -48,10 +59,10 @@ function sanitizeCustomTemplate(tpl: TemplateTheme): TemplateTheme {
 }
 
 /**
- * Load Companies
+ * Load Companies (returns [] on a fresh workspace — never auto-seeds dummy companies)
  */
 export async function getStoredCompanies(): Promise<CompanyProfile[]> {
-  if (typeof window === "undefined") return DEFAULT_SAMPLE_COMPANIES;
+  if (typeof window === "undefined") return [];
 
   const user = getCurrentUser() || (await ensureAuthenticatedUser());
   if (user && db) {
@@ -73,7 +84,7 @@ export async function getStoredCompanies(): Promise<CompanyProfile[]> {
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         const cleaned = cleanCompanyList(parsed);
         localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(cleaned));
         return cleaned;
@@ -81,17 +92,14 @@ export async function getStoredCompanies(): Promise<CompanyProfile[]> {
     } catch (e) {}
   }
 
-  localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(DEFAULT_SAMPLE_COMPANIES));
-  return DEFAULT_SAMPLE_COMPANIES;
+  return [];
 }
 
 /**
  * Save Company
  */
 export async function saveCompanyProfile(company: CompanyProfile): Promise<CompanyProfile[]> {
-  const list = (await getStoredCompanies()).filter(
-    (c) => c.id !== "comp_default" || company.id === "comp_default"
-  );
+  const list = await getStoredCompanies();
   const index = list.findIndex((c) => c.id === company.id);
   const updatedCompany = { ...company, updatedAt: Date.now() };
 
@@ -134,7 +142,7 @@ export async function deleteCompanyProfile(companyId: string): Promise<CompanyPr
     }
   }
 
-  return updatedList.length > 0 ? updatedList : DEFAULT_SAMPLE_COMPANIES;
+  return updatedList;
 }
 
 let sessionCustomTemplatesCache: TemplateTheme[] = [];
@@ -339,3 +347,105 @@ export async function deleteDocument(docId: string): Promise<InvoiceDocument[]> 
 
   return updatedList;
 }
+
+/**
+ * Delete an uploaded custom .docx template from session, localStorage, and Cloud Firestore
+ */
+export async function deleteCustomTemplate(
+  templateId: string
+): Promise<TemplateTheme[]> {
+  sessionCustomTemplatesCache = sessionCustomTemplatesCache.filter(
+    (t) => t.id !== templateId
+  );
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const next = parsed.filter((t: TemplateTheme) => t.id !== templateId);
+        localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(next));
+      }
+    }
+  } catch {}
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    try {
+      await deleteDoc(doc(db, `users/${user.uid}/templates`, templateId));
+    } catch (err) {
+      console.error("Firestore template delete error:", err);
+    }
+  }
+
+  return getStoredTemplates();
+}
+
+/**
+ * Completely wipes all saved companies, custom templates, saved document sets,
+ * and reference sequences from both localStorage and Cloud Firestore for a 100% fresh start.
+ */
+export async function resetAllWorkspaceData(): Promise<void> {
+  if (typeof window === "undefined") return;
+
+  sessionCustomTemplatesCache = [];
+
+  try {
+    localStorage.removeItem(STORAGE_KEYS.COMPANIES);
+    localStorage.removeItem(STORAGE_KEYS.TEMPLATES);
+    localStorage.removeItem(STORAGE_KEYS.DOCUMENTS);
+    resetAllSequences();
+  } catch {}
+
+  const user = getCurrentUser() || (await ensureAuthenticatedUser());
+  if (user && db) {
+    for (const subCol of ["companies", "templates", "documents"]) {
+      try {
+        const snap = await getDocs(
+          collection(db, `users/${user.uid}/${subCol}`)
+        );
+        const deletions: Promise<void>[] = [];
+        snap.forEach((d) => {
+          deletions.push(
+            deleteDoc(doc(db!, `users/${user.uid}/${subCol}`, d.id))
+          );
+        });
+        if (deletions.length > 0) {
+          await Promise.allSettled(deletions);
+        }
+      } catch (err) {
+        console.warn(`Firestore wipe fallback for ${subCol}:`, err);
+      }
+    }
+  }
+
+  // Re-clear localStorage after cloud deletions so nothing lingers
+  try {
+    localStorage.removeItem(STORAGE_KEYS.COMPANIES);
+    localStorage.removeItem(STORAGE_KEYS.TEMPLATES);
+    localStorage.removeItem(STORAGE_KEYS.DOCUMENTS);
+    resetAllSequences();
+  } catch {}
+}
+
+/**
+ * Runs a one-time automatic clean-slate migration so any old test companies,
+ * old uploaded templates, saved documents, and sequence counters are wiped clean.
+ * Subsequent user-added data after this epoch is preserved normally.
+ */
+export async function ensureOneTimeFreshStart(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    const currentEpoch = localStorage.getItem(STORAGE_KEYS.FRESH_START_EPOCH);
+    if (currentEpoch === FRESH_START_EPOCH_VALUE) return;
+
+    await resetAllWorkspaceData();
+    localStorage.setItem(
+      STORAGE_KEYS.FRESH_START_EPOCH,
+      FRESH_START_EPOCH_VALUE
+    );
+  } catch (err) {
+    console.warn("One-time fresh start check warning:", err);
+  }
+}
+

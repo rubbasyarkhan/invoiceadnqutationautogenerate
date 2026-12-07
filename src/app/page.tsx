@@ -9,7 +9,10 @@ import {
   TemplateTheme,
 } from "@/types";
 import { BUILTIN_TEMPLATES } from "@/types/template";
-import { DEFAULT_SAMPLE_COMPANIES } from "@/types/company";
+import {
+  DEFAULT_SAMPLE_COMPANIES,
+  EMPTY_COMPANY_PLACEHOLDER,
+} from "@/types/company";
 import {
   createInitialSampleQuotation,
   deriveDocumentForType,
@@ -28,9 +31,12 @@ import {
   deleteCompanyProfile,
   getStoredTemplates,
   saveCustomTemplate,
+  deleteCustomTemplate,
   getSavedDocuments,
   saveDocument,
   deleteDocument,
+  ensureOneTimeFreshStart,
+  resetAllWorkspaceData,
 } from "@/lib/storage-manager";
 import { exportCompleteSetToPdf, exportToPdf } from "@/lib/export-utils";
 import {
@@ -76,14 +82,12 @@ export default function Home() {
   // Tracks whether an initial working document has been allocated in this session
   const hasAllocatedSessionDocRef = useRef<boolean>(false);
 
-  // Core Business Data States
-  const [companies, setCompanies] = useState<CompanyProfile[]>(
-    DEFAULT_SAMPLE_COMPANIES
-  );
+  // Core Business Data States — starts completely clean with zero companies/saved sets
+  const [companies, setCompanies] = useState<CompanyProfile[]>([]);
   const [templates, setTemplates] =
     useState<TemplateTheme[]>(BUILTIN_TEMPLATES);
   const [activeCompany, setActiveCompany] = useState<CompanyProfile>(
-    DEFAULT_SAMPLE_COMPANIES[0]
+    EMPTY_COMPANY_PLACEHOLDER
   );
   const [activeTemplate, setActiveTemplate] = useState<TemplateTheme>(
     BUILTIN_TEMPLATES[0]
@@ -119,6 +123,9 @@ export default function Home() {
       try {
         const user = getCurrentUser() || (await ensureAuthenticatedUser());
 
+        // One-time clean-slate reset removing legacy test companies, templates, documents & counters
+        await ensureOneTimeFreshStart();
+
         const storedComps = await getStoredCompanies();
         setCompanies(storedComps);
 
@@ -129,20 +136,21 @@ export default function Home() {
           storedComps.find(
             (c) => c.linkedTemplates && Object.values(c.linkedTemplates).some(Boolean)
           ) ||
-          storedComps.find((c) => c.id !== "comp_default") ||
           storedComps.find((c) => c.isDefault) ||
-          storedComps[0];
-        if (defComp) setActiveCompany(defComp);
+          storedComps[0] ||
+          EMPTY_COMPANY_PLACEHOLDER;
+        setActiveCompany(defComp);
 
-        const customForComp = defComp
-          ? storedTpls.find(
-              (t) =>
-                t.id === defComp.linkedTemplates?.quotation ||
-                t.id === defComp.linkedTemplates?.invoice ||
-                t.id === defComp.linkedTemplates?.dc ||
-                (t.isCustomImported && t.companyId === defComp.id)
-            )
-          : undefined;
+        const customForComp =
+          defComp.id !== "comp_empty"
+            ? storedTpls.find(
+                (t) =>
+                  t.id === defComp.linkedTemplates?.quotation ||
+                  t.id === defComp.linkedTemplates?.invoice ||
+                  t.id === defComp.linkedTemplates?.dc ||
+                  (t.isCustomImported && t.companyId === defComp.id)
+              )
+            : undefined;
         const initialTpl =
           customForComp ||
           storedTpls.find((t) => t.isCustomImported) ||
@@ -156,9 +164,8 @@ export default function Home() {
           const nextQt = peekNextReferenceNumber("quotation", docs);
           const nextInv = peekNextReferenceNumber("invoice", docs);
           const nextDc = peekNextReferenceNumber("dc", docs);
-          const targetComp = defComp || DEFAULT_SAMPLE_COMPANIES[0];
           const linkedMap = buildCompanyTemplateIdsMap(
-            targetComp,
+            defComp,
             storedTpls,
             initialTpl?.id
           );
@@ -170,7 +177,7 @@ export default function Home() {
               invoiceNo: nextInv,
               dcNo: nextDc,
               generatedTypes: [],
-              company: targetComp,
+              company: defComp,
               templateId: initialTpl?.id || prev.templateId,
               templateIds: linkedMap,
               themeColor: initialTpl?.primaryColor || prev.themeColor,
@@ -180,9 +187,7 @@ export default function Home() {
 
         if (user && user.uid) {
           const unsub = subscribeToUserDocuments(user.uid, (firestoreDocs) => {
-            if (firestoreDocs && firestoreDocs.length > 0) {
-              setSavedDocs(firestoreDocs.map((d) => recalculateDocument(d)));
-            }
+            setSavedDocs((firestoreDocs || []).map((d) => recalculateDocument(d)));
           });
           if (unsub) unsubscribeFirestore = unsub;
         }
@@ -1059,6 +1064,24 @@ export default function Home() {
             onSelectCompany={handleSelectCompany}
             onSelectTemplate={handleSelectTemplate}
             onAssignCompanySlotTemplate={handleAssignCompanySlotTemplate}
+            onDeleteTemplate={async (tplId) => {
+              const updatedTpls = await deleteCustomTemplate(tplId);
+              setTemplates(updatedTpls);
+              const nextCustom = updatedTpls.find((t) => t.isCustomImported);
+              const nextActiveTpl =
+                activeTemplate.id === tplId
+                  ? nextCustom || BUILTIN_TEMPLATES[0]
+                  : activeTemplate;
+              setActiveTemplate(nextActiveTpl);
+              setCurrentDoc((prev) =>
+                recalculateDocument({
+                  ...prev,
+                  templateId: nextActiveTpl.id,
+                  themeColor: nextActiveTpl.primaryColor,
+                })
+              );
+              showToast("Template deleted.");
+            }}
             onUpdateTheme={handleUpdateTheme}
             onOpenTemplateImporter={handleOpenTemplateImporter}
             onStartFromTemplate={handleStartFromTemplate}
@@ -1079,10 +1102,11 @@ export default function Home() {
             onDeleteCompany={async (id) => {
               const updated = await deleteCompanyProfile(id);
               setCompanies(updated);
-              if (activeCompany.id === id && updated[0]) {
-                setActiveCompany(updated[0]);
+              if (activeCompany.id === id) {
+                const nextComp = updated[0] || EMPTY_COMPANY_PLACEHOLDER;
+                setActiveCompany(nextComp);
                 setCurrentDoc((prev) =>
-                  recalculateDocument({ ...prev, company: updated[0] })
+                  recalculateDocument({ ...prev, company: nextComp })
                 );
               }
               showToast("Company profile deleted.");
@@ -1106,6 +1130,28 @@ export default function Home() {
             onUpdateReferenceNumbers={(refs) =>
               setCurrentDoc((prev) => recalculateDocument({ ...prev, ...refs }))
             }
+            onResetWorkspace={async () => {
+              await resetAllWorkspaceData();
+              hasAllocatedSessionDocRef.current = false;
+              setCompanies([]);
+              setTemplates(BUILTIN_TEMPLATES);
+              setSavedDocs([]);
+              setActiveCompany(EMPTY_COMPANY_PLACEHOLDER);
+              setActiveTemplate(BUILTIN_TEMPLATES[0]);
+              setCurrentDoc(
+                recalculateDocument({
+                  ...createInitialSampleQuotation("001"),
+                  company: EMPTY_COMPANY_PLACEHOLDER,
+                  quotationNo: "QT-001",
+                  invoiceNo: "INV-001",
+                  dcNo: "DC-001",
+                  generatedTypes: [],
+                })
+              );
+              showToast(
+                "Workspace completely reset — all companies, templates, and saved sets deleted."
+              );
+            }}
           />
         )}
       </div>
@@ -1137,10 +1183,11 @@ export default function Home() {
         onDeleteCompany={async (id) => {
           const updated = await deleteCompanyProfile(id);
           setCompanies(updated);
-          if (activeCompany.id === id && updated[0]) {
-            setActiveCompany(updated[0]);
+          if (activeCompany.id === id) {
+            const nextComp = updated[0] || EMPTY_COMPANY_PLACEHOLDER;
+            setActiveCompany(nextComp);
             setCurrentDoc((prev) =>
-              recalculateDocument({ ...prev, company: updated[0] })
+              recalculateDocument({ ...prev, company: nextComp })
             );
           }
           showToast("Company profile deleted.");

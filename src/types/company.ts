@@ -49,23 +49,25 @@ export interface CompanyProfile {
   updatedAt?: number;
 }
 
+export const EMPTY_COMPANY_PLACEHOLDER: CompanyProfile = {
+  id: "comp_empty",
+  name: "",
+  tagline: "",
+  phone: "",
+  whatsapp: "",
+  email: "",
+  address: "",
+  city: "",
+  country: "",
+  ntnNumber: "",
+  defaultCurrency: "PKR",
+  signatoryTitle: "",
+  defaultTerms: [],
+  defaultNotes: "",
+};
+
 export const DEFAULT_SAMPLE_COMPANIES: CompanyProfile[] = [
-  {
-    id: "comp_default",
-    name: "My Company",
-    tagline: "",
-    phone: "",
-    whatsapp: "",
-    email: "",
-    address: "",
-    city: "",
-    country: "",
-    ntnNumber: "",
-    defaultCurrency: "PKR",
-    signatoryTitle: "Authorized Signatory",
-    defaultTerms: [],
-    defaultNotes: "",
-    isDefault: true,
-  },
+  EMPTY_COMPANY_PLACEHOLDER,
 ];
+
 

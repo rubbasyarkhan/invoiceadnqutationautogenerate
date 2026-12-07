@@ -137,7 +137,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               >
                 <Building2 className="w-4 h-4 text-[#0D6E66] shrink-0" />
                 <span className="max-w-[175px] sm:max-w-[220px] truncate">
-                  {activeCompany.name}
+                  {activeCompany.name || "+ Add Company"}
                 </span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </button>

@@ -28,15 +28,6 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
   const [form, setForm] = useState<Partial<CompanyProfile>>({});
   const [newTerm, setNewTerm] = useState<string>("");
 
-  useEffect(() => {
-    setSelectedCompId(activeCompanyId);
-  }, [activeCompanyId, isOpen]);
-
-  if (!isOpen) return null;
-
-  const currentComp =
-    companies.find((c) => c.id === selectedCompId) || companies[0];
-
   const handleStartEdit = (comp?: CompanyProfile) => {
     if (comp) {
       setForm({
@@ -53,7 +44,7 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
         email: "",
         address: "",
         city: "",
-        country: "Pakistan",
+        country: "",
         ntnNumber: "",
         strnNumber: "",
         bankDetails: {
@@ -63,15 +54,27 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
           iban: "",
         },
         defaultCurrency: "PKR",
-        signatoryTitle: "Authorized Signatory",
-        defaultTerms: [
-          "Validity: 15 days from issuance.",
-          "Payment: 50% advance, 50% on delivery.",
-        ],
+        signatoryTitle: "",
+        defaultTerms: [],
+        defaultNotes: "",
       });
     }
     setIsEditing(true);
   };
+
+  useEffect(() => {
+    setSelectedCompId(activeCompanyId);
+    if (isOpen && companies.length === 0) {
+      handleStartEdit();
+    } else if (isOpen) {
+      setIsEditing(false);
+    }
+  }, [activeCompanyId, isOpen, companies.length]);
+
+  if (!isOpen) return null;
+
+  const currentComp =
+    companies.find((c) => c.id === selectedCompId) || companies[0];
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -215,18 +218,16 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
                       <p className="text-xs text-slate-500">{currentComp.address}</p>
                     </div>
                     <div className="flex items-center space-x-2">
-                      {companies.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await onDeleteCompany(currentComp.id);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition flex items-center space-x-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onDeleteCompany(currentComp.id);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition flex items-center space-x-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleStartEdit(currentComp)}
@@ -262,7 +263,7 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
                     required
                     value={form.name || ""}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g. Naim Engineering Concerns"
+                    placeholder="Enter your company name"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-bold focus:outline-none focus:bg-white focus:border-teal-600"
                   />
                 </div>

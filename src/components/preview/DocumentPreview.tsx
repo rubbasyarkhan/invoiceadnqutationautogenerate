@@ -325,7 +325,10 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                       <div className="flex items-center gap-2 min-w-0">
                         <span>{entry.label}</span>
                         <span className="text-[11px] font-medium text-slate-400 truncate">
-                          • {entry.templateName}
+                          •{" "}
+                          {entry.isUploadedDocx
+                            ? entry.templateName
+                            : "No template uploaded yet"}
                         </span>
                       </div>
                       <span className="font-mono text-[#0D6E66] shrink-0">
@@ -341,7 +344,9 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                 {activeSingleTheme && (
                   <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
                     <span className="truncate">
-                      Template: {activeSingleTheme.name}
+                      {activeSingleTheme.isCustomImported
+                        ? `Template: ${activeSingleTheme.name}`
+                        : "No template uploaded yet"}
                     </span>
                     <span className="font-mono text-[#0D6E66] shrink-0">
                       {activeSingleDoc.docNumber}

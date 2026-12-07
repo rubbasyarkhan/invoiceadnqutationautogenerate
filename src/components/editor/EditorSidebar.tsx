@@ -1032,7 +1032,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
 
               <div className="flex items-center gap-2 shrink-0">
                 <span className="text-[11px] text-[#5B6777] font-medium max-w-[110px] truncate">
-                  {theme.name}
+                  {theme.isCustomImported ? theme.name : "Upload .docx"}
                 </span>
                 {openSection === "options" ? (
                   <ChevronDown className="w-4 h-4 text-slate-400" />
@@ -1065,7 +1065,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                             },
                           })
                         }
-                        placeholder="e.g. LEA-2026"
+                        placeholder="Optional"
                         className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] font-mono"
                       />
                     </div>
@@ -1096,40 +1096,53 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Template Style
+                        Uploaded Template
                       </label>
-                      <select
-                        value={theme.id}
-                        onChange={(e) => {
-                          const tpl = templates.find(
-                            (t) => t.id === e.target.value
-                          );
-                          if (tpl) {
-                            onUpdateTheme(tpl);
-                            const slot =
-                              tpl.targetDocType && tpl.targetDocType !== "all"
-                                ? tpl.targetDocType
-                                : undefined;
-                            updateDoc({
-                              templateId: tpl.id,
-                              templateIds: slot
-                                ? {
-                                    ...(doc.templateIds || {}),
-                                    [slot]: tpl.id,
-                                  }
-                                : doc.templateIds,
-                              themeColor: tpl.primaryColor,
-                            });
-                          }
-                        }}
-                        className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] font-medium text-slate-900"
-                      >
-                        {templates.map((tpl) => (
-                          <option key={tpl.id} value={tpl.id}>
-                            {tpl.name}
-                          </option>
-                        ))}
-                      </select>
+                      {templates.some((t) => t.isCustomImported) ? (
+                        <select
+                          value={theme.id}
+                          onChange={(e) => {
+                            const tpl = templates.find(
+                              (t) => t.id === e.target.value
+                            );
+                            if (tpl) {
+                              onUpdateTheme(tpl);
+                              const slot =
+                                tpl.targetDocType && tpl.targetDocType !== "all"
+                                  ? tpl.targetDocType
+                                  : undefined;
+                              updateDoc({
+                                templateId: tpl.id,
+                                templateIds: slot
+                                  ? {
+                                      ...(doc.templateIds || {}),
+                                      [slot]: tpl.id,
+                                    }
+                                  : doc.templateIds,
+                                themeColor: tpl.primaryColor,
+                              });
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] font-medium text-slate-900"
+                        >
+                          {templates
+                            .filter((t) => t.isCustomImported)
+                            .map((tpl) => (
+                              <option key={tpl.id} value={tpl.id}>
+                                {tpl.name}
+                              </option>
+                            ))}
+                        </select>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTemplateImporter?.()}
+                          className="w-full px-3 py-2 rounded-xl bg-[#EAF8F3] hover:bg-[#D5F0E6] border border-[#C5EBE0] font-semibold text-[#073B3A] inline-flex items-center justify-center gap-1.5 transition"
+                        >
+                          <UploadCloud className="w-3.5 h-3.5 text-[#0D6E66]" />
+                          <span>Upload .docx</span>
+                        </button>
+                      )}
                     </div>
 
                     <div>

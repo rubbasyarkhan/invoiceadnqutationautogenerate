@@ -65,14 +65,16 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
 
+  const hasExistingCompanies = companies.length > 0;
+
   const [companyMode, setCompanyMode] = useState<"existing" | "new">(
-    "existing"
+    hasExistingCompanies ? "existing" : "new"
   );
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>(
-    initialCompanyId || activeCompany.id
+    initialCompanyId || companies[0]?.id || activeCompany.id
   );
   const [selectedDocType, setSelectedDocType] = useState<DocumentType>(
-    initialDocType || "invoice"
+    initialDocType || "quotation"
   );
   const [hasManualTypeOverride, setHasManualTypeOverride] = useState<boolean>(
     Boolean(initialDocType)
@@ -92,26 +94,33 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
       setErrorMsg("");
       setParsedDoc(null);
       setExtractedResult(null);
-      setSelectedCompanyId(initialCompanyId || activeCompany.id);
-      setCompanyMode("existing");
+      if (companies.length > 0) {
+        const validInit = companies.some((c) => c.id === initialCompanyId)
+          ? initialCompanyId!
+          : companies[0].id;
+        setSelectedCompanyId(validInit);
+        setCompanyMode("existing");
+      } else {
+        setCompanyMode("new");
+      }
       if (initialDocType) {
         setSelectedDocType(initialDocType);
         setHasManualTypeOverride(true);
       } else {
-        setSelectedDocType("invoice");
+        setSelectedDocType("quotation");
         setHasManualTypeOverride(false);
       }
     } else if (!isOpen) {
       wasOpenRef.current = false;
     }
-  }, [isOpen, initialDocType, initialCompanyId, activeCompany.id]);
+  }, [isOpen, initialDocType, initialCompanyId, companies]);
 
   // Rebuild template & company binding live whenever user changes slot or company binding after parsing
   useEffect(() => {
     if (!parsedDoc) return;
     const targetComp =
-      companyMode === "existing"
-        ? companies.find((c) => c.id === selectedCompanyId) || activeCompany
+      companyMode === "existing" && companies.length > 0
+        ? companies.find((c) => c.id === selectedCompanyId) || companies[0]
         : undefined;
 
     const built = buildImportedTemplateAndCompany(parsedDoc, {
@@ -126,7 +135,6 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
     companyMode,
     selectedCompanyId,
     companies,
-    activeCompany,
     file?.name,
   ]);
 
@@ -155,8 +163,8 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
       }
 
       const targetComp =
-        companyMode === "existing"
-          ? companies.find((c) => c.id === selectedCompanyId) || activeCompany
+        companyMode === "existing" && companies.length > 0
+          ? companies.find((c) => c.id === selectedCompanyId) || companies[0]
           : undefined;
 
       // Also call server endpoint for optional AI enrichment while preserving OOXML blueprint
@@ -329,17 +337,19 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
               </label>
 
               <div className="flex gap-1.5 mb-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCompanyMode("existing")}
-                  className={`flex-1 py-1.5 px-2.5 rounded-lg font-semibold border transition ${
-                    companyMode === "existing"
-                      ? "bg-[#073B3A] text-white border-[#073B3A]"
-                      : "bg-white text-slate-600 border-slate-200 hover:text-slate-900"
-                  }`}
-                >
-                  Existing Company
-                </button>
+                {hasExistingCompanies && (
+                  <button
+                    type="button"
+                    onClick={() => setCompanyMode("existing")}
+                    className={`flex-1 py-1.5 px-2.5 rounded-lg font-semibold border transition ${
+                      companyMode === "existing"
+                        ? "bg-[#073B3A] text-white border-[#073B3A]"
+                        : "bg-white text-slate-600 border-slate-200 hover:text-slate-900"
+                    }`}
+                  >
+                    Existing Company
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setCompanyMode("new")}
@@ -349,11 +359,11 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
                       : "bg-white text-slate-600 border-slate-200 hover:text-slate-900"
                   }`}
                 >
-                  New from .docx
+                  New Company
                 </button>
               </div>
 
-              {companyMode === "existing" ? (
+              {companyMode === "existing" && hasExistingCompanies ? (
                 <select
                   id="importer-company-select"
                   value={selectedCompanyId}
@@ -368,7 +378,8 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
                 </select>
               ) : (
                 <div className="px-3 py-2 rounded-xl bg-white border border-[#DCE4EC] text-slate-600">
-                  Extracts company profile directly from your Word letterhead
+                  Creates a new company profile (you can edit the name after
+                  selecting your .docx file)
                 </div>
               )}
             </div>
@@ -492,30 +503,73 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
                 </label>
               </div>
 
-              {/* Preserved Structure Summary */}
+              {/* Preserved Structure Summary + Editable Company & Template Names */}
               <div className="p-4 rounded-2xl bg-[#F4F7F8] border border-[#E4E9EE] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 block">
-                      Template Name
-                    </span>
-                    <span className="font-bold text-sm text-slate-900">
-                      {extractedResult.template.name}
-                    </span>
+                    <label className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                      Company Name
+                    </label>
+                    <input
+                      type="text"
+                      value={extractedResult.company.name}
+                      disabled={companyMode === "existing" && hasExistingCompanies}
+                      onChange={(e) => {
+                        const nextName = e.target.value;
+                        setExtractedResult((prev) =>
+                          prev
+                            ? {
+                                company: { ...prev.company, name: nextName },
+                                template: {
+                                  ...prev.template,
+                                  name: `${nextName || "Uploaded"} — ${activeTypeLabel} (.docx)`,
+                                },
+                              }
+                            : prev
+                        );
+                      }}
+                      placeholder="Enter company name"
+                      className="w-full px-3 py-1.5 rounded-xl bg-white border border-[#DCE4EC] font-bold text-slate-900 focus:outline-none focus:border-[#0D6E66] disabled:bg-slate-100"
+                    />
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="w-4 h-4 rounded-full border border-white shadow-xs"
-                      style={{
-                        backgroundColor: extractedResult.template.primaryColor,
+                  <div>
+                    <label className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                      Template Name
+                    </label>
+                    <input
+                      type="text"
+                      value={extractedResult.template.name}
+                      onChange={(e) => {
+                        const nextTplName = e.target.value;
+                        setExtractedResult((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                template: {
+                                  ...prev.template,
+                                  name: nextTplName,
+                                },
+                              }
+                            : prev
+                        );
                       }}
+                      className="w-full px-3 py-1.5 rounded-xl bg-white border border-[#DCE4EC] font-bold text-slate-900 focus:outline-none focus:border-[#0D6E66]"
                     />
-                    <span className="font-mono text-[11px] font-semibold text-slate-600">
-                      Heading:{" "}
-                      {extractedResult.template.docxBlueprint?.headingTitle}
-                    </span>
                   </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <span
+                    className="w-4 h-4 rounded-full border border-white shadow-xs"
+                    style={{
+                      backgroundColor: extractedResult.template.primaryColor,
+                    }}
+                  />
+                  <span className="font-mono text-[11px] font-semibold text-slate-600">
+                    Heading:{" "}
+                    {extractedResult.template.docxBlueprint?.headingTitle}
+                  </span>
                 </div>
 
                 <div>
