@@ -3,10 +3,10 @@
 import React from "react";
 import { InvoiceDocument, TemplateTheme } from "@/types";
 import {
-  extractSerialCore,
   formatCurrency,
   recalculateDocument,
 } from "@/lib/math-engine";
+import { normalizeManualReferenceNumber } from "@/lib/sequence-manager";
 
 interface TemplateProps {
   document: InvoiceDocument;
@@ -89,17 +89,25 @@ export const CompactTableTemplate: React.FC<TemplateProps> = ({
             <p
               contentEditable={isEditable}
               suppressContentEditableWarning
-              onBlur={(e) =>
-                commitUpdate({
-                  serialNumber: extractSerialCore(e.currentTarget.textContent || ""),
-                })
-              }
+              onBlur={(e) => {
+                const normalizedRef = normalizeManualReferenceNumber(
+                  doc.type,
+                  e.currentTarget.textContent || ""
+                );
+                commitUpdate(
+                  doc.type === "invoice"
+                    ? { invoiceNo: normalizedRef }
+                    : doc.type === "dc"
+                    ? { dcNo: normalizedRef }
+                    : { quotationNo: normalizedRef }
+                );
+              }}
               className="font-mono text-[11px] font-bold text-slate-900 editable-field"
             >
               {doc.docNumber}
             </p>
             <p className="font-mono text-[10px] text-slate-500">
-              Set: {doc.quotationNo} • {doc.invoiceNo} • {doc.dcNo}
+              Refs: {doc.quotationNo} • {doc.invoiceNo} • {doc.dcNo}
             </p>
             <p className="text-[11px] text-slate-600">Date: {doc.issueDate}</p>
           </div>

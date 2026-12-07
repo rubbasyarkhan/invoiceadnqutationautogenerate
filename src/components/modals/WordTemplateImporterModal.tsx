@@ -1,107 +1,315 @@
 "use client";
 
-import React, { useState } from "react";
-import { TemplateTheme, CompanyProfile } from "@/types";
-import { parseDocxFile } from "@/lib/docx-parser";
-import { X, FileText, UploadCloud, Sparkles, Check, Loader2, AlertCircle } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { CompanyProfile, DocumentType, TemplateTheme } from "@/types";
+import {
+  buildImportedTemplateAndCompany,
+  parseDocxFile,
+  ParsedDocxResult,
+} from "@/lib/docx-parser";
+import {
+  X,
+  FileText,
+  UploadCloud,
+  Sparkles,
+  Check,
+  Loader2,
+  AlertCircle,
+  Building2,
+  Receipt,
+  Truck,
+  PlusCircle,
+} from "lucide-react";
 
 interface ImporterModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onTemplateImported: (template: TemplateTheme, company: CompanyProfile) => Promise<void>;
+  companies: CompanyProfile[];
+  activeCompany: CompanyProfile;
+  initialDocType?: DocumentType;
+  initialCompanyId?: string;
+  onTemplateImported: (
+    template: TemplateTheme,
+    company: CompanyProfile,
+    options?: { openInEditor?: boolean; targetDocType?: DocumentType }
+  ) => Promise<void>;
 }
+
+const DOC_TYPE_OPTIONS: {
+  id: DocumentType;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "quotation", label: "Quotation", shortLabel: "QT", icon: FileText },
+  { id: "invoice", label: "Invoice", shortLabel: "INV", icon: Receipt },
+  {
+    id: "dc",
+    label: "Delivery Challan (DC)",
+    shortLabel: "DC",
+    icon: Truck,
+  },
+];
 
 export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
   isOpen,
   onClose,
+  companies,
+  activeCompany,
+  initialDocType,
+  initialCompanyId,
   onTemplateImported,
 }) => {
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
+
+  const [companyMode, setCompanyMode] = useState<"existing" | "new">(
+    "existing"
+  );
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(
+    initialCompanyId || activeCompany.id
+  );
+  const [selectedDocType, setSelectedDocType] = useState<DocumentType>(
+    initialDocType || "invoice"
+  );
+  const [hasManualTypeOverride, setHasManualTypeOverride] = useState<boolean>(
+    Boolean(initialDocType)
+  );
+
+  const [parsedDoc, setParsedDoc] = useState<ParsedDocxResult | null>(null);
   const [extractedResult, setExtractedResult] = useState<{
     template: TemplateTheme;
     company: CompanyProfile;
   } | null>(null);
+  const wasOpenRef = React.useRef<boolean>(false);
+
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setFile(null);
+      setErrorMsg("");
+      setParsedDoc(null);
+      setExtractedResult(null);
+      setSelectedCompanyId(initialCompanyId || activeCompany.id);
+      setCompanyMode("existing");
+      if (initialDocType) {
+        setSelectedDocType(initialDocType);
+        setHasManualTypeOverride(true);
+      } else {
+        setSelectedDocType("invoice");
+        setHasManualTypeOverride(false);
+      }
+    } else if (!isOpen) {
+      wasOpenRef.current = false;
+    }
+  }, [isOpen, initialDocType, initialCompanyId, activeCompany.id]);
+
+  // Rebuild template & company binding live whenever user changes slot or company binding after parsing
+  useEffect(() => {
+    if (!parsedDoc) return;
+    const targetComp =
+      companyMode === "existing"
+        ? companies.find((c) => c.id === selectedCompanyId) || activeCompany
+        : undefined;
+
+    const built = buildImportedTemplateAndCompany(parsedDoc, {
+      overrideDocType: selectedDocType,
+      existingCompany: targetComp,
+      fileName: file?.name,
+    });
+    setExtractedResult(built);
+  }, [
+    parsedDoc,
+    selectedDocType,
+    companyMode,
+    selectedCompanyId,
+    companies,
+    activeCompany,
+    file?.name,
+  ]);
 
   if (!isOpen) return null;
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setErrorMsg("");
-    if (e.target.files && e.target.files[0]) {
-      const selected = e.target.files[0];
-      if (!selected.name.endsWith(".docx") && !selected.name.endsWith(".doc")) {
-        setErrorMsg("Please upload a Microsoft Word (.docx) quotation or invoice document.");
-        return;
-      }
-      setFile(selected);
-    }
-  };
-
-  const handleProcessFile = async () => {
-    if (!file) return;
-
+  const processSelectedFile = async (selected: File) => {
     setIsProcessing(true);
     setErrorMsg("");
 
     try {
-      const buffer = await file.arrayBuffer();
-      const parsedDoc = await parseDocxFile(buffer);
+      const buffer = await selected.arrayBuffer();
+      const localParsed = await parseDocxFile(buffer, selected.name);
 
-      if (!parsedDoc.text.trim()) {
-        throw new Error("Could not extract text from this Word document. It might be empty or scanned image only.");
+      if (!localParsed.text.trim() && localParsed.blueprint.columns.length === 0) {
+        throw new Error(
+          "Could not extract layout or text from this Word document. Please upload a valid .docx file."
+        );
       }
 
-      // Call AI endpoint
-      const response = await fetch("/api/ai/import-template", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rawText: parsedDoc.text,
-          htmlContent: parsedDoc.html,
-          fileName: file.name,
-        }),
+      const effectiveDocType = hasManualTypeOverride
+        ? selectedDocType
+        : localParsed.detectedDocType;
+
+      if (!hasManualTypeOverride) {
+        setSelectedDocType(effectiveDocType);
+      }
+
+      const targetComp =
+        companyMode === "existing"
+          ? companies.find((c) => c.id === selectedCompanyId) || activeCompany
+          : undefined;
+
+      // Also call server endpoint for optional AI enrichment while preserving OOXML blueprint
+      try {
+        const formData = new FormData();
+        formData.append("file", selected);
+        formData.append("targetDocType", effectiveDocType);
+        if (targetComp) {
+          formData.append("existingCompany", JSON.stringify(targetComp));
+        }
+
+        const response = await fetch("/api/ai/import-template", {
+          method: "POST",
+          body: formData,
+        });
+
+        if (response.ok) {
+          const resData = await response.json();
+          const payload = resData.data || resData;
+          if (payload?.template?.docxBlueprint && payload?.company) {
+            setParsedDoc(localParsed);
+            setExtractedResult({
+              template: payload.template,
+              company: payload.company,
+            });
+            return;
+          }
+        }
+      } catch (apiErr) {
+        console.warn("Using local OOXML parser result:", apiErr);
+      }
+
+      const fallbackBuilt = buildImportedTemplateAndCompany(localParsed, {
+        overrideDocType: effectiveDocType,
+        existingCompany: targetComp,
+        fileName: selected.name,
       });
-
-      const resData = await response.json();
-      if (!response.ok || !resData.success) {
-        throw new Error(resData.error || "Failed to analyze document with AI");
-      }
-
-      const payload = resData.data || resData;
-      if (!payload?.template || !payload?.company) {
-        throw new Error("Invalid template extraction response from server.");
-      }
-      setExtractedResult({
-        template: payload.template,
-        company: payload.company,
-      });
+      setParsedDoc(localParsed);
+      setExtractedResult(fallbackBuilt);
     } catch (err: any) {
       console.error("Template import error:", err);
-      setErrorMsg(err.message || "Failed to process Word document.");
+      setErrorMsg(
+        err.message ||
+          "Failed to process Word document. Please ensure it is a valid .docx file."
+      );
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const handleApplyImport = async () => {
-    if (!extractedResult) return;
-    await onTemplateImported(extractedResult.template, extractedResult.company);
-    onClose();
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setErrorMsg("");
+    if (e.target.files && e.target.files[0]) {
+      const selected = e.target.files[0];
+      if (
+        !selected.name.toLowerCase().endsWith(".docx") &&
+        !selected.name.toLowerCase().endsWith(".doc")
+      ) {
+        setErrorMsg(
+          "Please upload a Microsoft Word (.docx) template file."
+        );
+        return;
+      }
+      setFile(selected);
+      await processSelectedFile(selected);
+    }
   };
+
+  const handleSaveAndOpen = async () => {
+    if (!extractedResult || isSaving) return;
+    setIsSaving(true);
+    try {
+      await onTemplateImported(
+        extractedResult.template,
+        extractedResult.company,
+        {
+          openInEditor: true,
+          targetDocType: selectedDocType,
+        }
+      );
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveAndUploadNextSlot = async () => {
+    if (!extractedResult || isSaving) return;
+    setIsSaving(true);
+    try {
+      const savedComp = extractedResult.company;
+      await onTemplateImported(extractedResult.template, savedComp, {
+        openInEditor: false,
+        targetDocType: selectedDocType,
+      });
+
+      // Switch to existing mode bound to this company and select next unuploaded slot
+      setCompanyMode("existing");
+      setSelectedCompanyId(savedComp.id);
+
+      const linkedAfter = {
+        ...(savedComp.linkedTemplates || {}),
+        [selectedDocType]: extractedResult.template.id,
+      };
+      const nextSlot: DocumentType = !linkedAfter.quotation
+        ? "quotation"
+        : !linkedAfter.invoice
+        ? "invoice"
+        : !linkedAfter.dc
+        ? "dc"
+        : selectedDocType === "quotation"
+        ? "invoice"
+        : selectedDocType === "invoice"
+        ? "dc"
+        : "quotation";
+
+      setSelectedDocType(nextSlot);
+      setHasManualTypeOverride(true);
+      setFile(null);
+      setParsedDoc(null);
+      setExtractedResult(null);
+      setErrorMsg("");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const activeTypeLabel =
+    selectedDocType === "dc"
+      ? "Delivery Challan"
+      : selectedDocType === "invoice"
+      ? "Invoice"
+      : "Quotation";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
-      <div className="relative w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="relative w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
-          <div className="flex items-center space-x-2">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
+          <div className="flex items-center space-x-2.5">
             <UploadCloud className="w-5 h-5 text-[#0D6E66]" />
-            <h2 className="text-lg font-bold text-slate-900">
-              Import Word Document (.docx) Template
-            </h2>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Upload Word (.docx) Template
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Preserves headings, tables, column widths, borders &amp; links to
+                your company&apos;s 3-in-1 set
+              </p>
+            </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-200 transition"
           >
@@ -110,28 +318,131 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-4 text-xs text-slate-800">
+        <div className="p-6 space-y-5 text-xs text-slate-800 overflow-y-auto">
+          {/* 1. Company Binding & Template Slot Selector */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-2xl bg-[#F4F7F8] border border-[#E4E9EE]">
+            {/* Company Assignment */}
+            <div className="space-y-1.5">
+              <label className="font-bold text-slate-700 flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-[#0D6E66]" />
+                <span>Company Profile</span>
+              </label>
+
+              <div className="flex gap-1.5 mb-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCompanyMode("existing")}
+                  className={`flex-1 py-1.5 px-2.5 rounded-lg font-semibold border transition ${
+                    companyMode === "existing"
+                      ? "bg-[#073B3A] text-white border-[#073B3A]"
+                      : "bg-white text-slate-600 border-slate-200 hover:text-slate-900"
+                  }`}
+                >
+                  Existing Company
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompanyMode("new")}
+                  className={`flex-1 py-1.5 px-2.5 rounded-lg font-semibold border transition ${
+                    companyMode === "new"
+                      ? "bg-[#073B3A] text-white border-[#073B3A]"
+                      : "bg-white text-slate-600 border-slate-200 hover:text-slate-900"
+                  }`}
+                >
+                  New from .docx
+                </button>
+              </div>
+
+              {companyMode === "existing" ? (
+                <select
+                  id="importer-company-select"
+                  value={selectedCompanyId}
+                  onChange={(e) => setSelectedCompanyId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#DCE4EC] font-semibold text-slate-900 focus:outline-none focus:border-[#0D6E66]"
+                >
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="px-3 py-2 rounded-xl bg-white border border-[#DCE4EC] text-slate-600">
+                  Extracts company profile directly from your Word letterhead
+                </div>
+              )}
+            </div>
+
+            {/* Document Type Slot */}
+            <div className="space-y-1.5">
+              <label className="font-bold text-slate-700 block">
+                Template Role in 3-Document Set
+              </label>
+              <div className="space-y-1.5">
+                {DOC_TYPE_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = selectedDocType === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      id={`importer-slot-${opt.id}`}
+                      onClick={() => {
+                        setSelectedDocType(opt.id);
+                        setHasManualTypeOverride(true);
+                      }}
+                      className={`w-full px-3 py-2 rounded-xl border flex items-center justify-between font-semibold transition ${
+                        active
+                          ? "bg-[#EAF8F3] border-[#0D6E66] text-[#073B3A]"
+                          : "bg-white border-[#DCE4EC] text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Icon className="w-3.5 h-3.5 text-[#0D6E66]" />
+                        <span>{opt.label}</span>
+                      </span>
+                      {active && (
+                        <Check className="w-3.5 h-3.5 text-[#0D6E66]" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Upload Dropzone or Extracted Blueprint Summary */}
           {!extractedResult ? (
             <>
-              <p className="text-slate-600 leading-relaxed">
-                Upload your company&apos;s existing Microsoft Word quotation or invoice document (.docx). DocSet analyzes your letterhead, table columns and terms so you can generate aligned Quotations, Tax Invoices and Delivery Challans right away.
-              </p>
-
-              {/* Upload Dropzone */}
-              <label className="border-2 border-dashed border-slate-300 hover:border-[#0D6E66] rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer transition bg-[#F4F7F8] hover:bg-[#EAF8F3]/60">
+              <label className="border-2 border-dashed border-slate-300 hover:border-[#0D6E66] rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer transition bg-[#F9FBFC] hover:bg-[#EAF8F3]/50">
                 <input
+                  id="docx-file-input"
                   type="file"
                   accept=".docx,.doc"
                   onChange={handleFileChange}
                   className="hidden"
                 />
-                <FileText className="w-12 h-12 text-[#0D6E66] mb-2" />
-                <p className="font-bold text-sm text-slate-800">
-                  {file ? file.name : "Click to browse or drop your .docx file here"}
-                </p>
-                <p className="text-slate-500 text-xs mt-1">
-                  Supports Microsoft Word (.docx, .doc)
-                </p>
+                {isProcessing ? (
+                  <>
+                    <Loader2 className="w-10 h-10 text-[#0D6E66] animate-spin mb-2.5" />
+                    <p className="font-bold text-sm text-slate-800">
+                      Extracting Word Layout, Tables &amp; Formatting...
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <FileText className="w-11 h-11 text-[#0D6E66] mb-2" />
+                    <p className="font-bold text-sm text-slate-800 text-center">
+                      {file
+                        ? file.name
+                        : `Click to upload your ${activeTypeLabel} Word (.docx) template`}
+                    </p>
+                    <p className="text-slate-500 text-xs mt-1 text-center">
+                      Preserves table columns, borders, shading, headings, logo &amp;
+                      terms
+                    </p>
+                  </>
+                )}
               </label>
 
               {errorMsg && (
@@ -141,64 +452,132 @@ export const WordTemplateImporterModal: React.FC<ImporterModalProps> = ({
                 </div>
               )}
 
-              <div className="flex justify-end pt-2">
-                <button
-                  type="button"
-                  onClick={handleProcessFile}
-                  disabled={!file || isProcessing}
-                  className="px-5 py-2.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold flex items-center space-x-2 shadow-sm transition disabled:opacity-50"
-                >
-                  {isProcessing ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Analyzing Template...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4" />
-                      <span>Extract & Build Template</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              {file && !isProcessing && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => processSelectedFile(file)}
+                    className="px-5 py-2.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold flex items-center space-x-2 shadow-sm transition"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Analyze Template</span>
+                  </button>
+                </div>
+              )}
             </>
           ) : (
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-[#EAF8F3] border border-[#C5EBE0] text-[#073B3A] flex items-start space-x-3">
-                <Check className="w-5 h-5 text-[#109E78] shrink-0 mt-0.5" />
+              <div className="p-4 rounded-2xl bg-[#EAF8F3] border border-[#C5EBE0] text-[#073B3A] flex items-start justify-between gap-3">
+                <div className="flex items-start space-x-3">
+                  <Check className="w-5 h-5 text-[#109E78] shrink-0 mt-0.5" />
+                  <div>
+                    <h4 className="font-bold text-sm">
+                      {activeTypeLabel} Template Ready!
+                    </h4>
+                    <p className="text-xs text-[#0D6E66] mt-0.5">
+                      Linked to <strong>{extractedResult.company.name}</strong>{" "}
+                      as its official <strong>{activeTypeLabel}</strong> layout.
+                    </p>
+                  </div>
+                </div>
+
+                <label className="px-3 py-1.5 rounded-lg bg-white border border-[#C5EBE0] text-[#073B3A] font-semibold cursor-pointer hover:bg-slate-50 shrink-0">
+                  <span>Change File</span>
+                  <input
+                    type="file"
+                    accept=".docx,.doc"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {/* Preserved Structure Summary */}
+              <div className="p-4 rounded-2xl bg-[#F4F7F8] border border-[#E4E9EE] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 block">
+                      Template Name
+                    </span>
+                    <span className="font-bold text-sm text-slate-900">
+                      {extractedResult.template.name}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="w-4 h-4 rounded-full border border-white shadow-xs"
+                      style={{
+                        backgroundColor: extractedResult.template.primaryColor,
+                      }}
+                    />
+                    <span className="font-mono text-[11px] font-semibold text-slate-600">
+                      Heading:{" "}
+                      {extractedResult.template.docxBlueprint?.headingTitle}
+                    </span>
+                  </div>
+                </div>
+
                 <div>
-                  <h4 className="font-bold text-sm">Template Extracted Successfully!</h4>
-                  <p className="text-xs text-[#0D6E66] mt-0.5">
-                    Detected company <strong>&ldquo;{extractedResult.company.name}&rdquo;</strong> with custom table headers and layout.
-                  </p>
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">
+                    Preserved Word Table Columns (
+                    {extractedResult.template.docxBlueprint?.columns.length || 0}
+                    )
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      extractedResult.template.docxBlueprint?.columns || []
+                    ).map((col) => (
+                      <span
+                        key={col.id}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-[#DCE4EC] text-slate-800 font-semibold text-[11px]"
+                      >
+                        {col.headerText}{" "}
+                        <span className="text-slate-400 font-mono">
+                          ({col.widthPercent}%)
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-[11px] text-slate-600">
+                  <span>
+                    <strong>Header:</strong>{" "}
+                    {extractedResult.template.docxBlueprint?.headerLayout}
+                  </span>
+                  <span>
+                    <strong>Table Grid:</strong>{" "}
+                    {extractedResult.template.docxBlueprint?.tableBorderStyle}
+                  </span>
+                  <span>
+                    <strong>Metadata:</strong>{" "}
+                    {extractedResult.template.docxBlueprint?.metaLayout}
+                  </span>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] space-y-2">
-                <p><strong>Template Name:</strong> {extractedResult.template.name}</p>
-                <p><strong>Detected Company:</strong> {extractedResult.company.name}</p>
-                {extractedResult.company.address && (
-                  <p><strong>Detected Address:</strong> {extractedResult.company.address}</p>
-                )}
-                {extractedResult.company.ntnNumber && (
-                  <p><strong>Detected NTN:</strong> {extractedResult.company.ntnNumber}</p>
-                )}
-              </div>
-
-              <div className="flex justify-end space-x-2 pt-3 border-t border-slate-200">
+              {/* Footer Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setExtractedResult(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
+                  id="save-and-upload-next-slot-btn"
+                  disabled={isSaving}
+                  onClick={handleSaveAndUploadNextSlot}
+                  className="px-4 py-2.5 rounded-xl bg-[#F4F7F8] hover:bg-[#EAF0F2] border border-[#DCE4EC] text-slate-800 font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-50"
                 >
-                  Upload Another
+                  <PlusCircle className="w-4 h-4 text-[#0D6E66]" />
+                  <span>Save &amp; Upload Another Slot (QT / INV / DC)</span>
                 </button>
+
                 <button
                   type="button"
-                  onClick={handleApplyImport}
-                  className="px-5 py-2 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold shadow-sm"
+                  id="save-and-use-template-btn"
+                  disabled={isSaving}
+                  onClick={handleSaveAndOpen}
+                  className="px-5 py-2.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold shadow-sm transition disabled:opacity-50 ml-auto"
                 >
-                  Save & Use This Template Now
+                  Save &amp; Create {activeTypeLabel} Now →
                 </button>
               </div>
             </div>

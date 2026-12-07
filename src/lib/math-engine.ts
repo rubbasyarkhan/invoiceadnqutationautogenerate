@@ -138,11 +138,13 @@ export function calculateLineItem(item: Partial<LineItem>, index: number = 0): L
     taxPercent: Number(item.taxPercent) || 0,
     total: Math.round(total * 100) / 100,
     remarks: item.remarks ?? "In Good Order",
+    customFields: item.customFields,
   };
 }
 
 /**
- * Recalculates document set totals & synchronizes aligned serial numbers across Quotation, Invoice & DC
+ * Recalculates document set totals while preserving independent reference numbers
+ * for Quotation (QT-xxx), Tax Invoice (INV-xxx), and Delivery Challan (DC-xxx).
  */
 export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocument {
   const items = (doc.items || []).map((it, idx) => calculateLineItem(it, idx));
@@ -184,16 +186,30 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
 
   const activeType: DocumentType = doc.type || "quotation";
 
-  // Synchronize serialNumber across Quotation, Invoice, and DC Challan
-  const rawSerialSource = doc.serialNumber || doc.docNumber || `${new Date().getFullYear()}-0001`;
-  const aligned = buildAlignedNumbers(rawSerialSource);
+  // Independent Reference Numbers per Document Type (never overwrite across types)
+  const fallbackCore = doc.serialNumber ? extractSerialCore(doc.serialNumber) : "001";
+  const quotationNo =
+    doc.quotationNo && doc.quotationNo.trim()
+      ? doc.quotationNo.trim()
+      : `QT-${fallbackCore}`;
+  const invoiceNo =
+    doc.invoiceNo && doc.invoiceNo.trim()
+      ? doc.invoiceNo.trim()
+      : `INV-${fallbackCore}`;
+  const dcNo =
+    doc.dcNo && doc.dcNo.trim() ? doc.dcNo.trim() : `DC-${fallbackCore}`;
 
   const activeDocNumber =
     activeType === "invoice"
-      ? aligned.invoiceNo
+      ? invoiceNo
       : activeType === "dc"
-      ? aligned.dcNo
-      : aligned.quotationNo;
+      ? dcNo
+      : quotationNo;
+
+  const setSerialLabel =
+    doc.serialNumber && doc.serialNumber.trim()
+      ? doc.serialNumber.trim()
+      : fallbackCore;
 
   const todayIso = new Date().toISOString().split("T")[0];
   const defaultValidIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000)
@@ -218,13 +234,14 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
   };
 
   return {
-    id: doc.id || `set_${aligned.serialNumber}`,
-    setId: doc.setId || doc.id || `set_${aligned.serialNumber}`,
+    id: doc.id || `set_${setSerialLabel}`,
+    setId: doc.setId || doc.id || `set_${setSerialLabel}`,
     type: activeType,
-    serialNumber: aligned.serialNumber,
-    quotationNo: aligned.quotationNo,
-    invoiceNo: aligned.invoiceNo,
-    dcNo: aligned.dcNo,
+    serialNumber: setSerialLabel,
+    quotationNo,
+    invoiceNo,
+    dcNo,
+    generatedTypes: doc.generatedTypes,
     docNumber: activeDocNumber,
     referenceNo: doc.referenceNo ?? "",
     poNumber: doc.poNumber ?? doc.referenceNo ?? "",
@@ -255,6 +272,7 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
     amountInWords,
     currency: activeCurrency,
     templateId: doc.templateId || "engineering-corporate",
+    templateIds: doc.templateIds,
     themeColor: doc.themeColor || "#0f766e",
     fontFamily: doc.fontFamily || "inter",
     notes:
@@ -278,33 +296,34 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
 
 /**
  * Derives a specific document view (Quotation, Tax Invoice, or Delivery Challan)
- * from the unified master document set while keeping all data & serials 100% aligned.
+ * from the unified master document set while keeping each document type's own independent reference number.
  */
 export function deriveDocumentForType(
   masterDoc: InvoiceDocument,
   targetType: DocumentType
 ): InvoiceDocument {
-  const aligned = buildAlignedNumbers(masterDoc.serialNumber || masterDoc.docNumber);
+  const quotationNo = masterDoc.quotationNo || "QT-001";
+  const invoiceNo = masterDoc.invoiceNo || "INV-001";
+  const dcNo = masterDoc.dcNo || "DC-001";
   const docNumber =
     targetType === "invoice"
-      ? aligned.invoiceNo
+      ? invoiceNo
       : targetType === "dc"
-      ? aligned.dcNo
-      : aligned.quotationNo;
+      ? dcNo
+      : quotationNo;
 
   return {
     ...masterDoc,
     type: targetType,
-    serialNumber: aligned.serialNumber,
-    quotationNo: aligned.quotationNo,
-    invoiceNo: aligned.invoiceNo,
-    dcNo: aligned.dcNo,
+    quotationNo,
+    invoiceNo,
+    dcNo,
     docNumber,
   };
 }
 
 /**
- * Generates the complete 3-in-1 aligned set (Quotation + Invoice + Delivery Challan) in one go
+ * Generates the complete 3-in-1 synchronized set (Quotation + Invoice + Delivery Challan) in one go
  */
 export function getCompleteDocumentSet(masterDoc: InvoiceDocument): {
   quotation: InvoiceDocument;
@@ -324,8 +343,7 @@ export function getCompleteDocumentSet(masterDoc: InvoiceDocument): {
  */
 export function createInitialSampleQuotation(serialNumber?: string): InvoiceDocument {
   const company = DEFAULT_SAMPLE_COMPANIES[0];
-  const year = new Date().getFullYear();
-  const serial = serialNumber || `${year}-0001`;
+  const serial = serialNumber || "001";
 
   const initialItems: LineItem[] = [
     {
@@ -360,6 +378,10 @@ export function createInitialSampleQuotation(serialNumber?: string): InvoiceDocu
     id: `set_${serial}`,
     setId: `set_${serial}`,
     serialNumber: serial,
+    quotationNo: "QT-001",
+    invoiceNo: "INV-001",
+    dcNo: "DC-001",
+    generatedTypes: ["quotation", "invoice", "dc"],
     type: "quotation",
     referenceNo: "PO-2026-104",
     poNumber: "PO-2026-104",

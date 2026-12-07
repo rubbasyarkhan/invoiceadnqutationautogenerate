@@ -3,10 +3,10 @@
 import React from "react";
 import { InvoiceDocument, TemplateTheme } from "@/types";
 import {
-  extractSerialCore,
   formatCurrency,
   recalculateDocument,
 } from "@/lib/math-engine";
+import { normalizeManualReferenceNumber } from "@/lib/sequence-manager";
 
 interface TemplateProps {
   document: InvoiceDocument;
@@ -111,17 +111,25 @@ export const ModernMinimalTemplate: React.FC<TemplateProps> = ({
             <p
               contentEditable={isEditable}
               suppressContentEditableWarning
-              onBlur={(e) =>
-                commitUpdate({
-                  serialNumber: extractSerialCore(e.currentTarget.textContent || ""),
-                })
-              }
+              onBlur={(e) => {
+                const normalizedRef = normalizeManualReferenceNumber(
+                  doc.type,
+                  e.currentTarget.textContent || ""
+                );
+                commitUpdate(
+                  doc.type === "invoice"
+                    ? { invoiceNo: normalizedRef }
+                    : doc.type === "dc"
+                    ? { dcNo: normalizedRef }
+                    : { quotationNo: normalizedRef }
+                );
+              }}
               className="font-mono text-sm font-bold text-slate-900 mt-1 editable-field"
             >
               {doc.docNumber}
             </p>
             <p className="font-mono text-[10px] text-slate-500">
-              Aligned Set: {doc.quotationNo} | {doc.invoiceNo} | {doc.dcNo}
+              Linked Set: {doc.quotationNo} | {doc.invoiceNo} | {doc.dcNo}
             </p>
             <div className="mt-2 text-xs text-slate-600 space-y-0.5">
               <p>

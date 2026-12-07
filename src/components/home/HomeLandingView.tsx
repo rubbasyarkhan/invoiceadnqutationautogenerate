@@ -11,26 +11,25 @@ import {
   Receipt,
   Truck,
   Link2,
-  Sparkles,
+  Mic,
   Download,
-  MousePointerClick,
   UploadCloud,
   LayoutGrid,
-  History,
-  FilePlus2,
+  Sparkles,
+  ArrowUpRight,
 } from "lucide-react";
 
+export type EditorFocusTarget = "ai" | "customer" | "items" | "preview";
+
 interface HomeLandingViewProps {
-  document: InvoiceDocument;
   savedDocs: InvoiceDocument[];
-  onStartCreateSet: (mode?: PreviewMode) => void;
+  onStartCreateSet: (mode?: PreviewMode, focusTarget?: EditorFocusTarget) => void;
   onNavigate: (section: WorkspaceSection) => void;
   onOpenTemplateImporter: () => void;
   onLoadSavedDocument: (doc: InvoiceDocument, mode?: PreviewMode) => void;
 }
 
 export const HomeLandingView: React.FC<HomeLandingViewProps> = ({
-  document: doc,
   savedDocs,
   onStartCreateSet,
   onNavigate,
@@ -39,34 +38,46 @@ export const HomeLandingView: React.FC<HomeLandingViewProps> = ({
 }) => {
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 sm:py-12 space-y-12">
-        {/* 1. Hero Section */}
+      <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 sm:py-11 space-y-10">
+        {/* 1. Hero Section — Clear Purpose & Brand-Neutral Product Diagram */}
         <section className="rounded-3xl bg-white border border-[#E4E9EE] shadow-[0_4px_24px_-6px_rgba(15,23,42,0.04)] p-6 sm:p-10 lg:p-12">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
-            {/* Left Copy & CTA */}
-            <div className="lg:col-span-6 space-y-6">
-              <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0D6E66]">
-                Unified Commercial Document Suite
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+            {/* Left Copy & Primary Actions */}
+            <div className="lg:col-span-6 space-y-5">
+              <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#0D6E66]">
+                3 Business Documents • One Simple Step
               </p>
 
-              <h1 className="font-outfit text-3xl sm:text-4xl xl:text-[42px] font-bold text-slate-900 tracking-tight leading-[1.15]">
+              <h1 className="font-outfit text-3xl sm:text-4xl xl:text-[40px] font-bold text-slate-900 tracking-tight leading-[1.16]">
                 All Your Business Documents. One Smart Workspace.
               </h1>
 
               <p className="text-base text-[#5B6777] leading-relaxed max-w-xl">
-                Create Quotations, Tax Invoices and Delivery Challans together.
-                Enter your information once and generate all three documents
-                with synchronized data.
+                Stop typing the same order three times. Just speak or type your
+                items once — DocSet prepares your{" "}
+                <strong className="font-semibold text-slate-800">
+                  Quotation
+                </strong>
+                ,{" "}
+                <strong className="font-semibold text-slate-800">
+                  Tax Invoice
+                </strong>{" "}
+                and{" "}
+                <strong className="font-semibold text-slate-800">
+                  Delivery Challan
+                </strong>{" "}
+                together with synchronized details and separate reference
+                sequences.
               </p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-3 pt-2">
                 <button
                   type="button"
                   id="hero-create-set-btn"
-                  onClick={() => onStartCreateSet("set")}
+                  onClick={() => onStartCreateSet("set", "ai")}
                   className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold text-sm shadow-sm transition active:scale-[0.99]"
                 >
-                  <FilePlus2 className="w-4 h-4" />
+                  <Sparkles className="w-4 h-4" />
                   <span>Create New Set</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
@@ -78,226 +89,252 @@ export const HomeLandingView: React.FC<HomeLandingViewProps> = ({
                   className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl bg-[#F4F7F8] hover:bg-[#EAF0F2] border border-[#E4E9EE] text-slate-800 font-semibold text-sm transition"
                 >
                   <UploadCloud className="w-4 h-4 text-[#0D6E66]" />
-                  <span>Import .docx</span>
+                  <span>Upload Word (.docx)</span>
                 </button>
               </div>
 
-              {/* Minimal Quick Action Links */}
-              <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-[#5B6777]">
-                <button
-                  type="button"
-                  id="hero-templates-btn"
-                  onClick={() => onNavigate("templates")}
-                  className="inline-flex items-center gap-1.5 hover:text-[#0D6E66] transition"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5 text-[#109E78]" />
-                  <span>4 Pre-Built Templates</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate("saved")}
-                  className="inline-flex items-center gap-1.5 hover:text-[#0D6E66] transition"
-                >
-                  <History className="w-3.5 h-3.5 text-[#109E78]" />
-                  <span>
-                    Saved Sets{savedDocs.length > 0 ? ` (${savedDocs.length})` : ""}
-                  </span>
-                </button>
-                <span className="inline-flex items-center gap-1.5">
-                  <Link2 className="w-3.5 h-3.5 text-[#109E78]" />
-                  <span>Aligned Serial Numbers</span>
-                </span>
-              </div>
+              <p className="text-xs text-slate-400 pt-1">
+                Free to start • Works with AI &amp; Voice • Instant A4 PDF
+                download
+              </p>
             </div>
 
-            {/* Right Interactive Product Illustration */}
+            {/* Right Simplified, Brand-Neutral Product Illustration */}
             <div className="lg:col-span-6">
               <HeroDocumentsIllustration
-                document={doc}
                 onOpenPreviewMode={(mode) => onStartCreateSet(mode)}
+                onStartWithAI={() => onStartCreateSet("set", "ai")}
               />
             </div>
           </div>
         </section>
 
-        {/* 2. Three Documents Overview */}
-        <section className="space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-            <div>
-              <h2 className="font-outfit text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                Three Aligned Documents from a Single Entry
-              </h2>
-              <p className="text-sm text-[#5B6777] mt-1">
-                Every customer, line item, part code and serial number stays
-                consistent across your entire workflow.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onStartCreateSet("set")}
-              className="text-xs font-semibold text-[#0D6E66] hover:text-[#073B3A] inline-flex items-center gap-1"
-            >
-              <span>Open 3-in-1 Workspace</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+        {/* 2. What Gets Created Together (Simple, Easy-to-Understand Document Cards) */}
+        <section className="space-y-4">
+          <div>
+            <h2 className="font-outfit text-xl font-bold text-slate-900 tracking-tight">
+              Enter Once, Get All Three Documents
+            </h2>
+            <p className="text-sm text-[#5B6777] mt-0.5">
+              Click any document below to open and preview it in the workspace.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {/* Card 1: Commercial Quotation */}
-            <div className="rounded-2xl bg-white border border-[#E4E9EE] p-6 flex flex-col justify-between hover:border-[#C5EBE0] transition">
+            <button
+              type="button"
+              onClick={() => onStartCreateSet("quotation")}
+              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-6 flex flex-col justify-between transition hover:shadow-sm group"
+            >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="w-10 h-10 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
                     <FileText className="w-5 h-5" />
                   </div>
                   <span className="font-mono text-xs font-semibold text-[#0D6E66] bg-[#EAF8F3] px-2.5 py-1 rounded-lg">
-                    QT-Series
+                    QT-0001
                   </span>
                 </div>
                 <h3 className="font-outfit text-lg font-bold text-slate-900">
-                  Commercial Quotation
+                  1. Quotation
                 </h3>
                 <p className="text-sm text-[#5B6777] leading-relaxed">
-                  Present clear itemized proposals with technical
-                  specifications, line discounts, validity dates and commercial
-                  terms.
+                  Share clear prices, item details and validity dates with your
+                  customer before confirming the order.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onStartCreateSet("quotation")}
-                className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] hover:text-[#073B3A] inline-flex items-center gap-1.5"
-              >
-                <span>Open Quotation View</span>
+              <span className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] inline-flex items-center gap-1.5 group-hover:gap-2 transition-all">
+                <span>Create Quotation</span>
                 <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+              </span>
+            </button>
 
-            {/* Card 2: Tax Invoice */}
-            <div className="rounded-2xl bg-white border border-[#E4E9EE] p-6 flex flex-col justify-between hover:border-[#C5EBE0] transition">
+            <button
+              type="button"
+              onClick={() => onStartCreateSet("invoice")}
+              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-6 flex flex-col justify-between transition hover:shadow-sm group"
+            >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="w-10 h-10 rounded-xl bg-[#EAF8F3] text-[#073B3A] flex items-center justify-center">
                     <Receipt className="w-5 h-5" />
                   </div>
                   <span className="font-mono text-xs font-semibold text-[#073B3A] bg-[#EAF8F3] px-2.5 py-1 rounded-lg">
-                    INV-Series
+                    INV-0001
                   </span>
                 </div>
                 <h3 className="font-outfit text-lg font-bold text-slate-900">
-                  Tax Invoice
+                  2. Tax Invoice
                 </h3>
                 <p className="text-sm text-[#5B6777] leading-relaxed">
-                  Issue aligned tax or commercial invoices with automatic GST
-                  calculations, amount-in-words, quotation references and bank
-                  remittance details.
+                  Bill your customer accurately with automatic totals, tax
+                  calculation, amount in words and bank details.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onStartCreateSet("invoice")}
-                className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] hover:text-[#073B3A] inline-flex items-center gap-1.5"
-              >
-                <span>Open Invoice View</span>
+              <span className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] inline-flex items-center gap-1.5 group-hover:gap-2 transition-all">
+                <span>Create Invoice</span>
                 <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+              </span>
+            </button>
 
-            {/* Card 3: Delivery Challan */}
-            <div className="rounded-2xl bg-white border border-[#E4E9EE] p-6 flex flex-col justify-between hover:border-[#C5EBE0] transition">
+            <button
+              type="button"
+              onClick={() => onStartCreateSet("dc")}
+              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-6 flex flex-col justify-between transition hover:shadow-sm group"
+            >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="w-10 h-10 rounded-xl bg-[#EAF8F3] text-[#109E78] flex items-center justify-center">
                     <Truck className="w-5 h-5" />
                   </div>
                   <span className="font-mono text-xs font-semibold text-[#0D6E66] bg-[#EAF8F3] px-2.5 py-1 rounded-lg">
-                    DC-Series
+                    DC-0001
                   </span>
                 </div>
                 <h3 className="font-outfit text-lg font-bold text-slate-900">
-                  Delivery Challan (DC)
+                  3. Delivery Challan
                 </h3>
                 <p className="text-sm text-[#5B6777] leading-relaxed">
-                  Dispatch goods with a price-free challan listing matching item
-                  serials, quantities delivered, vehicle details and consignee
-                  sign-off blocks.
+                  Print a clean delivery slip showing item quantities and
+                  signature spaces — without displaying prices.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onStartCreateSet("dc")}
-                className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] hover:text-[#073B3A] inline-flex items-center gap-1.5"
-              >
-                <span>Open Delivery Challan View</span>
+              <span className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] inline-flex items-center gap-1.5 group-hover:gap-2 transition-all">
+                <span>Create Delivery Challan</span>
                 <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+              </span>
+            </button>
           </div>
         </section>
 
-        {/* 3. Key Workspace Highlights */}
-        <section className="rounded-2xl bg-white border border-[#E4E9EE] p-6 sm:p-8">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="space-y-2">
-              <div className="w-9 h-9 rounded-lg bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                <Link2 className="w-4 h-4" />
-              </div>
-              <h3 className="font-semibold text-sm text-slate-900">
-                Synchronized Serials
-              </h3>
-              <p className="text-xs text-[#5B6777] leading-relaxed">
-                One master serial automatically aligns QT, INV and DC document
-                numbers and line-item serial codes.
-              </p>
-            </div>
+        {/* 3. Clickable Feature Cards — Navigate Directly to Each Feature */}
+        <section className="space-y-4">
+          <div>
+            <h2 className="font-outfit text-xl font-bold text-slate-900 tracking-tight">
+              Explore Features
+            </h2>
+            <p className="text-sm text-[#5B6777] mt-0.5">
+              Select a feature to jump straight to it.
+            </p>
+          </div>
 
-            <div className="space-y-2">
-              <div className="w-9 h-9 rounded-lg bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                <Sparkles className="w-4 h-4" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Feature 1: Voice & AI Assistance -> Opens Editor & focuses AI prompt */}
+            <button
+              type="button"
+              id="feature-card-voice-ai"
+              onClick={() => onStartCreateSet("set", "ai")}
+              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-5 flex flex-col justify-between gap-4 transition hover:-translate-y-0.5 hover:shadow-sm group"
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="w-9 h-9 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
+                    <Mic className="w-4 h-4" />
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E66] transition-colors" />
+                </div>
+                <h3 className="font-semibold text-sm text-slate-900">
+                  Voice &amp; AI Assistance
+                </h3>
+                <p className="text-xs text-[#5B6777] leading-relaxed">
+                  Speak or type what you are selling in plain words and let AI
+                  fill in the items and prices.
+                </p>
               </div>
-              <h3 className="font-semibold text-sm text-slate-900">
-                Voice & AI Assistant
-              </h3>
-              <p className="text-xs text-[#5B6777] leading-relaxed">
-                Speak or type plain instructions to populate items, update
-                prices, add GST or assign dispatch vehicles.
-              </p>
-            </div>
+              <span className="text-xs font-semibold text-[#0D6E66]">
+                Try Voice &amp; AI →
+              </span>
+            </button>
 
-            <div className="space-y-2">
-              <div className="w-9 h-9 rounded-lg bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                <MousePointerClick className="w-4 h-4" />
+            {/* Feature 2: Separate Reference Sequences -> Opens Customer & Reference Numbers section */}
+            <button
+              type="button"
+              id="feature-card-serials"
+              onClick={() => onStartCreateSet("set", "customer")}
+              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-5 flex flex-col justify-between gap-4 transition hover:-translate-y-0.5 hover:shadow-sm group"
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="w-9 h-9 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
+                    <Link2 className="w-4 h-4" />
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E66] transition-colors" />
+                </div>
+                <h3 className="font-semibold text-sm text-slate-900">
+                  Separate Reference Numbers
+                </h3>
+                <p className="text-xs text-[#5B6777] leading-relaxed">
+                  Independent QT-001, INV-001 and DC-001 sequences that
+                  increment only when each document is created.
+                </p>
               </div>
-              <h3 className="font-semibold text-sm text-slate-900">
-                Direct Paper Editing
-              </h3>
-              <p className="text-xs text-[#5B6777] leading-relaxed">
-                Click any field directly on the live A4 preview to edit in place
-                with instant totals recalculation.
-              </p>
-            </div>
+              <span className="text-xs font-semibold text-[#0D6E66]">
+                Manage Ref Numbers →
+              </span>
+            </button>
 
-            <div className="space-y-2">
-              <div className="w-9 h-9 rounded-lg bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                <Download className="w-4 h-4" />
+            {/* Feature 3: 3 Linked Word Templates -> Navigates to Templates section */}
+            <button
+              type="button"
+              id="feature-card-templates"
+              onClick={() => onNavigate("templates")}
+              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-5 flex flex-col justify-between gap-4 transition hover:-translate-y-0.5 hover:shadow-sm group"
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="w-9 h-9 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
+                    <LayoutGrid className="w-4 h-4" />
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E66] transition-colors" />
+                </div>
+                <h3 className="font-semibold text-sm text-slate-900">
+                  3 Linked Word Templates
+                </h3>
+                <p className="text-xs text-[#5B6777] leading-relaxed">
+                  Upload separate Word (.docx) templates for Quotation, Invoice
+                  and Delivery Challan per company.
+                </p>
               </div>
-              <h3 className="font-semibold text-sm text-slate-900">
-                One-Click 3-Page PDF
-              </h3>
-              <p className="text-xs text-[#5B6777] leading-relaxed">
-                Download the complete 3-document A4 PDF in one go, export single
-                documents or share via WhatsApp.
-              </p>
-            </div>
+              <span className="text-xs font-semibold text-[#0D6E66]">
+                Upload Templates →
+              </span>
+            </button>
+
+            {/* Feature 4: PDF Download & WhatsApp -> Opens Complete Set Preview */}
+            <button
+              type="button"
+              id="feature-card-export"
+              onClick={() => onStartCreateSet("set", "preview")}
+              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-5 flex flex-col justify-between gap-4 transition hover:-translate-y-0.5 hover:shadow-sm group"
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="w-9 h-9 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
+                    <Download className="w-4 h-4" />
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E66] transition-colors" />
+                </div>
+                <h3 className="font-semibold text-sm text-slate-900">
+                  PDF &amp; WhatsApp Share
+                </h3>
+                <p className="text-xs text-[#5B6777] leading-relaxed">
+                  Download all 3 pages in one PDF file, print on A4 paper or
+                  send a summary on WhatsApp.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-[#0D6E66]">
+                Preview &amp; Export →
+              </span>
+            </button>
           </div>
         </section>
 
-        {/* 4. Recent Saved Sets (Shown cleanly if user has saved sets) */}
+        {/* 4. Recent Saved Sets (Only shown if the user has saved sets) */}
         {savedDocs.length > 0 && (
           <section className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-outfit text-lg font-bold text-slate-900">
-                Recent Document Sets
+                Your Recent Sets
               </h2>
               <button
                 type="button"
@@ -310,10 +347,11 @@ export const HomeLandingView: React.FC<HomeLandingViewProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {savedDocs.slice(0, 4).map((sDoc) => (
-                <div
+                <button
                   key={sDoc.id}
+                  type="button"
                   onClick={() => onLoadSavedDocument(sDoc, "set")}
-                  className="rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66]/40 p-4 flex items-center justify-between gap-4 cursor-pointer transition"
+                  className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-4 flex items-center justify-between gap-4 transition"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">
@@ -336,7 +374,7 @@ export const HomeLandingView: React.FC<HomeLandingViewProps> = ({
                       Open Set →
                     </p>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </section>

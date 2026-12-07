@@ -37,7 +37,14 @@ export interface CompanyProfile {
   defaultTerms?: string[];
   defaultCurrency?: string; // Defaults to PKR (₨ / Rs.)
   isDefault?: boolean;
-  
+
+  // Linked 3-in-1 document templates for this company
+  linkedTemplates?: {
+    quotation?: string;
+    invoice?: string;
+    dc?: string;
+  };
+
   createdAt?: number;
   updatedAt?: number;
 }

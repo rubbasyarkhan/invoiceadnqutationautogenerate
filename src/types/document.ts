@@ -17,6 +17,7 @@ export interface LineItem {
   taxPercent?: number;
   total: number;
   remarks?: string; // Optional delivery remarks / condition for DC Challan
+  customFields?: Record<string, string>; // Custom column values for uploaded .docx tables
 }
 
 export interface TaxItem {
@@ -62,11 +63,12 @@ export interface InvoiceDocument {
   setId: string; // Identifies the unified Quotation + Invoice + DC Challan set
   type: DocumentType;
 
-  // Master aligned serial number & derived aligned numbers for the 3-document set
-  serialNumber: string; // e.g., "2026-0001"
-  quotationNo: string; // e.g., "QT-2026-0001"
-  invoiceNo: string; // e.g., "INV-2026-0001"
-  dcNo: string; // e.g., "DC-2026-0001"
+  // Independent reference numbers per document type (QT-001, INV-001, DC-001)
+  serialNumber: string; // Set identifier
+  quotationNo: string; // Independent Quotation sequence, e.g., "QT-001"
+  invoiceNo: string; // Independent Invoice sequence, e.g., "INV-001"
+  dcNo: string; // Independent Delivery Challan sequence, e.g., "DC-001"
+  generatedTypes?: DocumentType[]; // Tracks which document types have been created/allocated in this set
 
   docNumber: string; // Active document number matching `type`
   referenceNo?: string; // e.g., "PO-8819" or "RFQ-104"
@@ -101,8 +103,13 @@ export interface InvoiceDocument {
   termsAndConditions?: string[];
   dcNotes?: string;
 
-  // Customization & Presentation
+  // Customization & Presentation (supports 3 linked company templates)
   templateId: string;
+  templateIds?: {
+    quotation?: string;
+    invoice?: string;
+    dc?: string;
+  };
   themeColor?: string;
   fontFamily?: string;
 

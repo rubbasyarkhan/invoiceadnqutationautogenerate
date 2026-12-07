@@ -7,7 +7,7 @@ import {
   PreviewMode,
   TemplateTheme,
 } from "@/types";
-import { extractSerialCore } from "@/lib/math-engine";
+import { normalizeManualReferenceNumber } from "@/lib/sequence-manager";
 import {
   getCurrentUser,
   signInWithGoogle,
@@ -16,7 +16,6 @@ import {
 import {
   Settings,
   Link2,
-  Globe,
   Cloud,
   LogIn,
   LogOut,
@@ -36,7 +35,11 @@ interface SettingsViewProps {
   onSelectTemplate: (templateId: string) => void;
   onSelectCurrency: (currencyCode: string) => void;
   onChangePreviewMode: (mode: PreviewMode) => void;
-  onUpdateSerial: (serial: string) => void;
+  onUpdateReferenceNumbers: (refs: {
+    quotationNo?: string;
+    invoiceNo?: string;
+    dcNo?: string;
+  }) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -51,7 +54,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSelectTemplate,
   onSelectCurrency,
   onChangePreviewMode,
-  onUpdateSerial,
+  onUpdateReferenceNumbers,
 }) => {
   const [user, setUser] = useState<any>(null);
 
@@ -72,37 +75,86 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Workspace Settings
           </h1>
           <p className="text-sm text-[#5B6777] mt-0.5">
-            Configure default serial numbering, currency formatting, active
-            business profile and cloud sync.
+            Configure separate reference number sequences (QT / INV / DC),
+            currency formatting, active business profile and cloud sync.
           </p>
         </div>
 
-        {/* 1. Document & Serial Preferences */}
+        {/* 1. Independent Reference Number Sequences & Document Defaults */}
         <div className="rounded-2xl bg-white border border-[#E4E9EE] p-6 space-y-5">
           <div className="flex items-center gap-2">
             <Link2 className="w-4 h-4 text-[#0D6E66]" />
             <h2 className="font-outfit text-base font-bold text-slate-900">
-              Serial Alignment & Document Defaults
+              Independent Reference Number Sequences
             </h2>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             <div>
               <label className="block font-semibold text-slate-700 mb-1.5">
-                Active Master Set Serial
+                Quotation Ref #
               </label>
               <input
                 type="text"
-                value={doc.serialNumber}
+                value={doc.quotationNo}
                 onChange={(e) =>
-                  onUpdateSerial(extractSerialCore(e.target.value))
+                  onUpdateReferenceNumbers({ quotationNo: e.target.value })
+                }
+                onBlur={(e) =>
+                  onUpdateReferenceNumbers({
+                    quotationNo: normalizeManualReferenceNumber(
+                      "quotation",
+                      e.target.value
+                    ),
+                  })
                 }
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] font-mono font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
               />
-              <p className="text-[11px] text-slate-400 mt-1 font-mono">
-                {doc.quotationNo} • {doc.invoiceNo} • {doc.dcNo}
-              </p>
             </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1.5">
+                Invoice Ref #
+              </label>
+              <input
+                type="text"
+                value={doc.invoiceNo}
+                onChange={(e) =>
+                  onUpdateReferenceNumbers({ invoiceNo: e.target.value })
+                }
+                onBlur={(e) =>
+                  onUpdateReferenceNumbers({
+                    invoiceNo: normalizeManualReferenceNumber(
+                      "invoice",
+                      e.target.value
+                    ),
+                  })
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] font-mono font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1.5">
+                Delivery Challan Ref #
+              </label>
+              <input
+                type="text"
+                value={doc.dcNo}
+                onChange={(e) =>
+                  onUpdateReferenceNumbers({ dcNo: e.target.value })
+                }
+                onBlur={(e) =>
+                  onUpdateReferenceNumbers({
+                    dcNo: normalizeManualReferenceNumber("dc", e.target.value),
+                  })
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7F8] border border-[#E4E9EE] font-mono font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs pt-2 border-t border-slate-100">
 
             <div>
               <label className="block font-semibold text-slate-700 mb-1.5">

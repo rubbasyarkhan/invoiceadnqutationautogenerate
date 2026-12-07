@@ -5,20 +5,79 @@ export type TemplateLayout =
   | "compact-table"
   | "custom-imported";
 
+export type TemplateTargetDocType = "quotation" | "invoice" | "dc" | "all";
+
+export type DocxColumnRole =
+  | "serial"
+  | "itemCode"
+  | "description"
+  | "specification"
+  | "quantity"
+  | "unit"
+  | "unitPrice"
+  | "discount"
+  | "tax"
+  | "total"
+  | "remarks"
+  | "custom";
+
+export interface DocxTableColumn {
+  id: string;
+  headerText: string;
+  role: DocxColumnRole;
+  widthPercent: number;
+  align: "left" | "center" | "right";
+  defaultValue?: string;
+}
+
+export interface ImportedDocxBlueprint {
+  headingTitle: string;
+  headerLayout: "center" | "split" | "banner";
+  titleStyle: "banner" | "boxed" | "underlined" | "inline-right";
+  titleAlignment: "left" | "center" | "right";
+  logoDataUrl?: string;
+  extraHeaderLines?: string[];
+
+  metaLayout: "boxed-table" | "two-column";
+  buyerHeadingLabel: string;
+  docNoLabel: string;
+  dateLabel: string;
+  poLabel: string;
+  dueOrValidLabel: string;
+
+  tableBorderStyle: "full-grid" | "horizontal" | "minimal";
+  tableBorderColor: string;
+  tableHeaderBg: string;
+  tableHeaderTextColor: string;
+  tableStripedRows?: boolean;
+  columns: DocxTableColumn[];
+
+  totalsInTable: boolean;
+  subtotalLabel: string;
+  discountLabel: string;
+  taxLabel: string;
+  grandTotalLabel: string;
+  amountInWordsLabel: string;
+
+  signatureColumns: string[];
+  footerLines?: string[];
+}
+
 export interface TemplateTheme {
   id: string;
   name: string;
   description?: string;
   companyId?: string; // If bound to specific company
+  targetDocType?: TemplateTargetDocType; // Linked document role: quotation | invoice | dc | all
   isCustomImported?: boolean;
-  
+
   // Layout & Styling
   layout: TemplateLayout;
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
   fontFamily: "inter" | "outfit" | "mono" | "serif";
-  
+
   // Dynamic Column Toggles
   showLogo: boolean;
   showItemCode: boolean;
@@ -30,8 +89,9 @@ export interface TemplateTheme {
   showBankDetails: boolean;
   showSignatureStamp: boolean;
   showTerms: boolean;
-  
-  // Custom imported attributes from Word doc / PDF
+
+  // Preserved Word (.docx) structure & formatting blueprint
+  docxBlueprint?: ImportedDocxBlueprint;
   customHeaderHtml?: string;
   customFooterHtml?: string;
   importedMetadata?: {

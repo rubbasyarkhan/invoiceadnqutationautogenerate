@@ -2,32 +2,39 @@
 
 import React, { useState } from "react";
 import {
+  CompanyProfile,
   DocumentType,
   InvoiceDocument,
   PreviewMode,
   TemplateTheme,
 } from "@/types";
 import { getCompleteDocumentSet } from "@/lib/math-engine";
+import { resolveTemplateForDocType } from "@/lib/template-resolver";
 import { EngineeringCorporateTemplate } from "../templates/EngineeringCorporateTemplate";
 import { ModernMinimalTemplate } from "../templates/ModernMinimalTemplate";
 import { ClassicBorderedTemplate } from "../templates/ClassicBorderedTemplate";
 import { CompactTableTemplate } from "../templates/CompactTableTemplate";
+import { CustomDocxTemplate } from "../templates/CustomDocxTemplate";
 import {
   ZoomIn,
   ZoomOut,
-  Maximize2,
-  MousePointerClick,
   Layers,
   FileText,
   Receipt,
   Truck,
+  Printer,
+  Share2,
 } from "lucide-react";
 
 interface DocumentPreviewProps {
   document: InvoiceDocument;
   theme: TemplateTheme;
+  templates?: TemplateTheme[];
+  activeCompany?: CompanyProfile;
   previewMode: PreviewMode;
   onChangePreviewMode: (mode: PreviewMode) => void;
+  onPrint?: () => void;
+  onOpenWhatsApp?: () => void;
   isEditable?: boolean;
   onUpdateDocument?: (doc: InvoiceDocument) => void;
 }
@@ -35,22 +42,53 @@ interface DocumentPreviewProps {
 export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   document: doc,
   theme,
+  templates,
+  activeCompany,
   previewMode,
   onChangePreviewMode,
+  onPrint,
+  onOpenWhatsApp,
   isEditable = true,
   onUpdateDocument,
 }) => {
   const [zoom, setZoom] = useState<number>(0.76);
 
   const completeSet = getCompleteDocumentSet(doc);
+  const availableTemplates =
+    templates && templates.length > 0 ? templates : [theme];
+
+  const getThemeForType = (docType: DocumentType): TemplateTheme =>
+    resolveTemplateForDocType(
+      docType,
+      doc,
+      activeCompany,
+      theme,
+      availableTemplates
+    );
 
   const renderSingleDoc = (targetDoc: InvoiceDocument, editable: boolean) => {
-    switch (theme.layout) {
+    const resolvedTheme = getThemeForType(targetDoc.type);
+
+    if (
+      resolvedTheme.layout === "custom-imported" ||
+      (resolvedTheme.isCustomImported && resolvedTheme.docxBlueprint)
+    ) {
+      return (
+        <CustomDocxTemplate
+          document={targetDoc}
+          theme={resolvedTheme}
+          isEditable={editable}
+          onUpdateDocument={onUpdateDocument}
+        />
+      );
+    }
+
+    switch (resolvedTheme.layout) {
       case "modern-minimal":
         return (
           <ModernMinimalTemplate
             document={targetDoc}
-            theme={theme}
+            theme={resolvedTheme}
             isEditable={editable}
             onUpdateDocument={onUpdateDocument}
           />
@@ -59,7 +97,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
         return (
           <ClassicBorderedTemplate
             document={targetDoc}
-            theme={theme}
+            theme={resolvedTheme}
             isEditable={editable}
             onUpdateDocument={onUpdateDocument}
           />
@@ -68,18 +106,17 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
         return (
           <CompactTableTemplate
             document={targetDoc}
-            theme={theme}
+            theme={resolvedTheme}
             isEditable={editable}
             onUpdateDocument={onUpdateDocument}
           />
         );
       case "engineering-corporate":
-      case "custom-imported":
       default:
         return (
           <EngineeringCorporateTemplate
             document={targetDoc}
-            theme={theme}
+            theme={resolvedTheme}
             isEditable={editable}
             onUpdateDocument={onUpdateDocument}
           />
@@ -91,24 +128,32 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
     type: DocumentType;
     label: string;
     badge: string;
+    templateName: string;
+    isUploadedDocx: boolean;
     doc: InvoiceDocument;
   }[] = [
     {
       type: "quotation",
-      label: "1/3 • Commercial Quotation",
+      label: "1 of 3 — Quotation",
       badge: completeSet.quotation.quotationNo,
+      templateName: getThemeForType("quotation").name,
+      isUploadedDocx: Boolean(getThemeForType("quotation").isCustomImported),
       doc: completeSet.quotation,
     },
     {
       type: "invoice",
-      label: "2/3 • Tax Invoice",
+      label: "2 of 3 — Tax Invoice",
       badge: completeSet.invoice.invoiceNo,
+      templateName: getThemeForType("invoice").name,
+      isUploadedDocx: Boolean(getThemeForType("invoice").isCustomImported),
       doc: completeSet.invoice,
     },
     {
       type: "dc",
-      label: "3/3 • Delivery Challan (DC)",
+      label: "3 of 3 — Delivery Challan",
       badge: completeSet.dc.dcNo,
+      templateName: getThemeForType("dc").name,
+      isUploadedDocx: Boolean(getThemeForType("dc").isCustomImported),
       doc: completeSet.dc,
     },
   ];
@@ -120,14 +165,17 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
       ? completeSet.dc
       : completeSet.quotation;
 
+  const activeSingleTheme =
+    previewMode !== "set" ? getThemeForType(previewMode) : null;
+
   return (
     <div
       id="preview-panel-root"
       className="flex flex-col h-full min-h-0 bg-[#EEF2F5] overflow-hidden print-visible-container"
     >
-      {/* Clean Top Preview Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-[#E4E9EE] bg-white select-none shrink-0 no-print">
-        {/* Document Type Switcher Pills */}
+      {/* Clean Preview Bar: Document Tabs on Left, Share/Print/Zoom on Right */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-[#E4E9EE] bg-white select-none shrink-0 no-print">
+        {/* Document Switcher Pills */}
         <div className="flex items-center bg-[#F4F7F8] p-1 rounded-xl border border-[#E4E9EE] text-xs gap-1">
           <button
             type="button"
@@ -135,12 +183,12 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             onClick={() => onChangePreviewMode("set")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
               previewMode === "set"
-                ? "bg-[#073B3A] text-white font-semibold shadow-sm"
+                ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
                 : "text-[#5B6777] hover:text-slate-900 font-medium"
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Complete Set</span>
+            <span>All 3</span>
           </button>
 
           <button
@@ -149,12 +197,15 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             onClick={() => onChangePreviewMode("quotation")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
               previewMode === "quotation"
-                ? "bg-[#073B3A] text-white font-semibold shadow-sm"
+                ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
                 : "text-[#5B6777] hover:text-slate-900 font-medium"
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
             <span>Quotation</span>
+            <span className="font-mono text-[10.5px] opacity-80">
+              {completeSet.quotation.quotationNo}
+            </span>
           </button>
 
           <button
@@ -163,12 +214,15 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             onClick={() => onChangePreviewMode("invoice")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
               previewMode === "invoice"
-                ? "bg-[#073B3A] text-white font-semibold shadow-sm"
+                ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
                 : "text-[#5B6777] hover:text-slate-900 font-medium"
             }`}
           >
             <Receipt className="w-3.5 h-3.5" />
             <span>Invoice</span>
+            <span className="font-mono text-[10.5px] opacity-80">
+              {completeSet.invoice.invoiceNo}
+            </span>
           </button>
 
           <button
@@ -177,23 +231,46 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             onClick={() => onChangePreviewMode("dc")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
               previewMode === "dc"
-                ? "bg-[#073B3A] text-white font-semibold shadow-sm"
+                ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
                 : "text-[#5B6777] hover:text-slate-900 font-medium"
             }`}
           >
             <Truck className="w-3.5 h-3.5" />
-            <span>DC Challan</span>
+            <span>Challan</span>
+            <span className="font-mono text-[10.5px] opacity-80">
+              {completeSet.dc.dcNo}
+            </span>
           </button>
         </div>
 
-        {/* Right Hint + Zoom */}
-        <div className="flex items-center gap-2.5">
-          <span className="hidden 2xl:inline-flex items-center gap-1.5 text-[11px] font-medium text-[#5B6777]">
-            <MousePointerClick className="w-3.5 h-3.5 text-[#109E78]" />
-            <span>Click any text on paper to edit</span>
-          </span>
+        {/* Contextual Preview Tools: WhatsApp, Print & Zoom */}
+        <div className="flex items-center gap-1.5">
+          {onOpenWhatsApp && (
+            <button
+              type="button"
+              id="whatsapp-share-btn"
+              onClick={onOpenWhatsApp}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F4F7F8] hover:bg-[#EAF8F3] border border-[#E4E9EE] text-slate-700 hover:text-[#073B3A] text-xs font-medium transition"
+              title="Share via WhatsApp"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#109E78]" />
+              <span className="hidden xl:inline">WhatsApp</span>
+            </button>
+          )}
 
-          <div className="flex items-center bg-[#F4F7F8] rounded-xl p-1 border border-[#E4E9EE] text-xs">
+          {onPrint && (
+            <button
+              type="button"
+              id="print-btn"
+              onClick={onPrint}
+              className="p-1.5 rounded-xl bg-[#F4F7F8] hover:bg-slate-200/70 border border-[#E4E9EE] text-slate-700 transition"
+              title="Print Document"
+            >
+              <Printer className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          <div className="flex items-center bg-[#F4F7F8] rounded-xl px-1 py-0.5 border border-[#E4E9EE] text-xs">
             <button
               type="button"
               onClick={() =>
@@ -204,9 +281,14 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="px-2 font-mono font-semibold text-xs text-slate-700">
+            <button
+              type="button"
+              onClick={() => setZoom(0.76)}
+              className="px-1.5 font-mono font-semibold text-[11px] text-slate-700 hover:text-[#0D6E66]"
+              title="Reset Fit Zoom"
+            >
               {Math.round(zoom * 100)}%
-            </span>
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -216,15 +298,6 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
               title="Zoom In"
             >
               <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(1.0)}
-              className="px-2 py-0.5 ml-0.5 hover:bg-white rounded-lg text-slate-600 hover:text-slate-900 font-semibold transition inline-flex items-center gap-1"
-              title="Reset to 100%"
-            >
-              <Maximize2 className="w-3 h-3" />
-              <span>100%</span>
             </button>
           </div>
         </div>
@@ -247,10 +320,15 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                 className="space-y-10 print:space-y-0"
               >
                 {setPages.map((entry) => (
-                  <div key={entry.type} className="space-y-2.5 print:space-y-0">
-                    <div className="flex items-center justify-between px-4 py-2 rounded-xl bg-[#073B3A] text-white text-xs font-semibold shadow-sm no-print">
-                      <span>{entry.label}</span>
-                      <span className="font-mono text-[#6EE7B7]">
+                  <div key={entry.type} className="space-y-2 print:space-y-0">
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span>{entry.label}</span>
+                        <span className="text-[11px] font-medium text-slate-400 truncate">
+                          • {entry.templateName}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[#0D6E66] shrink-0">
                         {entry.badge}
                       </span>
                     </div>
@@ -259,7 +337,19 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                 ))}
               </div>
             ) : (
-              renderSingleDoc(activeSingleDoc, isEditable)
+              <div className="space-y-2 print:space-y-0">
+                {activeSingleTheme && (
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
+                    <span className="truncate">
+                      Template: {activeSingleTheme.name}
+                    </span>
+                    <span className="font-mono text-[#0D6E66] shrink-0">
+                      {activeSingleDoc.docNumber}
+                    </span>
+                  </div>
+                )}
+                {renderSingleDoc(activeSingleDoc, isEditable)}
+              </div>
             )}
           </div>
         </div>

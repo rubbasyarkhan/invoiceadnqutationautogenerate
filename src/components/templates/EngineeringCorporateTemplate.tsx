@@ -7,6 +7,7 @@ import {
   formatCurrency,
   recalculateDocument,
 } from "@/lib/math-engine";
+import { normalizeManualReferenceNumber } from "@/lib/sequence-manager";
 import { Phone, Mail, MapPin, Truck } from "lucide-react";
 
 interface TemplateProps {
@@ -47,7 +48,16 @@ export const EngineeringCorporateTemplate: React.FC<TemplateProps> = ({
 
   const handleUpdateDocField = (field: string, value: string) => {
     const clean = value.trim();
-    if (field === "docNumber" || field === "serialNumber") {
+    if (field === "docNumber") {
+      const normalizedRef = normalizeManualReferenceNumber(doc.type, clean);
+      if (doc.type === "invoice") {
+        commitUpdate({ invoiceNo: normalizedRef });
+      } else if (doc.type === "dc") {
+        commitUpdate({ dcNo: normalizedRef });
+      } else {
+        commitUpdate({ quotationNo: normalizedRef });
+      }
+    } else if (field === "serialNumber") {
       commitUpdate({ serialNumber: extractSerialCore(clean) });
     } else {
       commitUpdate({ [field]: clean });

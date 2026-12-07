@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   CompanyProfile,
   DocumentType,
@@ -13,10 +13,14 @@ import { DEFAULT_SAMPLE_COMPANIES } from "@/types/company";
 import {
   createInitialSampleQuotation,
   deriveDocumentForType,
-  generateNextSerialNumber,
   recalculateDocument,
   DEFAULT_CURRENCIES,
 } from "@/lib/math-engine";
+import {
+  allocateReferenceNumbersForTypes,
+  peekNextReferenceNumber,
+} from "@/lib/sequence-manager";
+import { buildCompanyTemplateIdsMap } from "@/lib/template-resolver";
 import { fallbackConversationalExtraction } from "@/lib/ai-extractor";
 import {
   getStoredCompanies,
@@ -34,12 +38,18 @@ import {
   WorkspaceSection,
 } from "@/components/layout/AppSidebar";
 import { TopHeader } from "@/components/layout/TopHeader";
-import { HomeLandingView } from "@/components/home/HomeLandingView";
+import {
+  HomeLandingView,
+  EditorFocusTarget,
+} from "@/components/home/HomeLandingView";
 import { SavedSetsView } from "@/components/views/SavedSetsView";
 import { TemplatesView } from "@/components/views/TemplatesView";
 import { CompaniesView } from "@/components/views/CompaniesView";
 import { SettingsView } from "@/components/views/SettingsView";
-import { EditorSidebar } from "@/components/editor/EditorSidebar";
+import {
+  EditorSidebar,
+  AccordionSection,
+} from "@/components/editor/EditorSidebar";
 import { DocumentPreview } from "@/components/preview/DocumentPreview";
 import { CompanyModal } from "@/components/modals/CompanyModal";
 import { WordTemplateImporterModal } from "@/components/modals/WordTemplateImporterModal";
@@ -59,6 +69,12 @@ export default function Home() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] =
     useState<boolean>(false);
+  const [editorInitialSection, setEditorInitialSection] =
+    useState<AccordionSection>("items");
+  const [aiFocusTrigger, setAiFocusTrigger] = useState<number>(0);
+
+  // Tracks whether an initial working document has been allocated in this session
+  const hasAllocatedSessionDocRef = useRef<boolean>(false);
 
   // Core Business Data States
   const [companies, setCompanies] = useState<CompanyProfile[]>(
@@ -87,9 +103,15 @@ export default function Home() {
   // Modals state
   const [isCompanyModalOpen, setIsCompanyModalOpen] = useState(false);
   const [isTemplateImporterOpen, setIsTemplateImporterOpen] = useState(false);
+  const [importerInitialDocType, setImporterInitialDocType] = useState<
+    DocumentType | undefined
+  >(undefined);
+  const [importerInitialCompanyId, setImporterInitialCompanyId] = useState<
+    string | undefined
+  >(undefined);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
 
-  // Load stored data on mount & subscribe to Firestore
+  // Load stored data on mount & subscribe to Firestore (without incrementing counters on Home load)
   useEffect(() => {
     let unsubscribeFirestore: (() => void) | null = null;
 
@@ -110,15 +132,26 @@ export default function Home() {
         const docs = await getSavedDocuments();
         setSavedDocs(docs);
 
-        if (docs.length > 0) {
-          const nextSerial = generateNextSerialNumber(docs);
+        if (!hasAllocatedSessionDocRef.current) {
+          const nextQt = peekNextReferenceNumber("quotation", docs);
+          const nextInv = peekNextReferenceNumber("invoice", docs);
+          const nextDc = peekNextReferenceNumber("dc", docs);
+          const targetComp = defComp || DEFAULT_SAMPLE_COMPANIES[0];
+          const linkedMap = buildCompanyTemplateIdsMap(
+            targetComp,
+            storedTpls,
+            storedTpls[0]?.id
+          );
+
           setCurrentDoc((prev) =>
             recalculateDocument({
               ...prev,
-              id: `set_${nextSerial}`,
-              setId: `set_${nextSerial}`,
-              serialNumber: nextSerial,
-              company: defComp || prev.company,
+              quotationNo: nextQt,
+              invoiceNo: nextInv,
+              dcNo: nextDc,
+              generatedTypes: [],
+              company: targetComp,
+              templateIds: linkedMap,
             })
           );
         }
@@ -154,40 +187,186 @@ export default function Home() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Switch preview mode (Complete Set vs Quotation vs Invoice vs DC Challan)
-  const handleChangePreviewMode = (mode: PreviewMode) => {
-    setPreviewMode(mode);
-    if (mode !== "set") {
-      setCurrentDoc((prev) => deriveDocumentForType(prev, mode));
-    }
+  /**
+   * Collects already-generated reference numbers in currentDoc so a subsequent
+   * "New" creation increments past unsaved in-memory numbers as well.
+   */
+  const getInMemoryGeneratedRefs = (
+    docToCheck: InvoiceDocument
+  ): Partial<Record<DocumentType, string[]>> => {
+    const gen = docToCheck.generatedTypes || [];
+    return {
+      quotation:
+        gen.includes("quotation") && docToCheck.quotationNo
+          ? [docToCheck.quotationNo]
+          : [],
+      invoice:
+        gen.includes("invoice") && docToCheck.invoiceNo
+          ? [docToCheck.invoiceNo]
+          : [],
+      dc: gen.includes("dc") && docToCheck.dcNo ? [docToCheck.dcNo] : [],
+    };
   };
 
-  // Open the Document Editor workspace from Home / CTAs
-  const handleOpenEditor = (mode: PreviewMode = "set") => {
-    handleChangePreviewMode(mode);
+  /**
+   * Ensures the requested document type(s) have allocated independent reference numbers
+   * on the current working document set, incrementing ONLY unallocated types.
+   */
+  const ensureCurrentDocTypesAllocated = (
+    baseDoc: InvoiceDocument,
+    mode: PreviewMode
+  ): InvoiceDocument => {
+    const neededTypes: DocumentType[] =
+      mode === "set" ? ["quotation", "invoice", "dc"] : [mode];
+    const existingGen = hasAllocatedSessionDocRef.current
+      ? baseDoc.generatedTypes || []
+      : [];
+    const missingTypes = neededTypes.filter((t) => !existingGen.includes(t));
+
+    let nextQt = baseDoc.quotationNo;
+    let nextInv = baseDoc.invoiceNo;
+    let nextDc = baseDoc.dcNo;
+    let updatedGen = [...existingGen];
+
+    if (missingTypes.length > 0) {
+      const allocated = allocateReferenceNumbersForTypes(
+        missingTypes,
+        savedDocs,
+        getInMemoryGeneratedRefs(baseDoc)
+      );
+      hasAllocatedSessionDocRef.current = true;
+
+      if (allocated.quotation) nextQt = allocated.quotation;
+      if (allocated.invoice) nextInv = allocated.invoice;
+      if (allocated.dc) nextDc = allocated.dc;
+      updatedGen = Array.from(new Set([...existingGen, ...missingTypes]));
+
+      // Keep ungenerated companion types previewing their next independent sequence without incrementing
+      if (!updatedGen.includes("quotation")) {
+        nextQt = peekNextReferenceNumber("quotation", savedDocs);
+      }
+      if (!updatedGen.includes("invoice")) {
+        nextInv = peekNextReferenceNumber("invoice", savedDocs);
+      }
+      if (!updatedGen.includes("dc")) {
+        nextDc = peekNextReferenceNumber("dc", savedDocs);
+      }
+    }
+
+    const activeDocType: DocumentType = mode === "set" ? baseDoc.type : mode;
+    return recalculateDocument({
+      ...baseDoc,
+      type: activeDocType,
+      quotationNo: nextQt,
+      invoiceNo: nextInv,
+      dcNo: nextDc,
+      generatedTypes: updatedGen,
+    });
+  };
+
+  // Switch preview mode (All 3 Set vs Quotation vs Invoice vs DC Challan)
+  const handleChangePreviewMode = (mode: PreviewMode) => {
+    setPreviewMode(mode);
+    setCurrentDoc((prev) => {
+      const withAllocated = ensureCurrentDocTypesAllocated(prev, mode);
+      return mode === "set"
+        ? withAllocated
+        : deriveDocumentForType(withAllocated, mode);
+    });
+  };
+
+  // Open the Document Editor workspace from Home / Sidebar / Clickable Feature Cards
+  const handleOpenEditor = (
+    mode: PreviewMode = "set",
+    focusTarget?: EditorFocusTarget
+  ) => {
+    if (focusTarget === "customer") {
+      setEditorInitialSection("customer");
+    } else {
+      setEditorInitialSection("items");
+    }
+    if (focusTarget === "ai") {
+      setAiFocusTrigger((n) => n + 1);
+    } else {
+      setAiFocusTrigger(0);
+    }
+
+    setPreviewMode(mode);
+    setCurrentDoc((prev) => {
+      const withAllocated = ensureCurrentDocTypesAllocated(prev, mode);
+      return mode === "set"
+        ? withAllocated
+        : deriveDocumentForType(withAllocated, mode);
+    });
     setActiveSection("editor");
   };
 
-  // Start a brand new aligned 3-in-1 Document Set with sequential serial number
-  const handleCreateNewSet = () => {
-    const pool = [...savedDocs, currentDoc];
-    const nextSerial = generateNextSerialNumber(pool);
+  // Start a brand new document or complete 3-in-1 set with independent sequence increment
+  const handleCreateNewSet = (
+    targetMode: PreviewMode = "set",
+    overrideCompany?: CompanyProfile,
+    overrideTemplate?: TemplateTheme,
+    allTplsOverride?: TemplateTheme[]
+  ) => {
+    const comp = overrideCompany || activeCompany;
+    const tpl = overrideTemplate || activeTemplate;
+    const tplPool = allTplsOverride || templates;
+
+    const typesToCreate: DocumentType[] =
+      targetMode === "set" ? ["quotation", "invoice", "dc"] : [targetMode];
+
+    const avoidRefs = hasAllocatedSessionDocRef.current
+      ? getInMemoryGeneratedRefs(currentDoc)
+      : {};
+    const allocated = allocateReferenceNumbersForTypes(
+      typesToCreate,
+      savedDocs,
+      avoidRefs
+    );
+    hasAllocatedSessionDocRef.current = true;
+
+    const quotationNo =
+      allocated.quotation || peekNextReferenceNumber("quotation", savedDocs);
+    const invoiceNo =
+      allocated.invoice || peekNextReferenceNumber("invoice", savedDocs);
+    const dcNo = allocated.dc || peekNextReferenceNumber("dc", savedDocs);
+
     const todayIso = new Date().toISOString().split("T")[0];
     const validIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000)
       .toISOString()
       .split("T")[0];
 
+    const linkedMap = buildCompanyTemplateIdsMap(comp, tplPool, tpl.id);
+    if (
+      overrideTemplate &&
+      overrideTemplate.targetDocType &&
+      overrideTemplate.targetDocType !== "all"
+    ) {
+      linkedMap[overrideTemplate.targetDocType] = overrideTemplate.id;
+    }
+
+    const primaryRef =
+      targetMode === "invoice"
+        ? invoiceNo
+        : targetMode === "dc"
+        ? dcNo
+        : quotationNo;
+
     const freshDoc = recalculateDocument({
-      id: `set_${nextSerial}_${Date.now()}`,
-      setId: `set_${nextSerial}`,
-      serialNumber: nextSerial,
-      type: previewMode === "set" ? "quotation" : previewMode,
+      id: `doc_${primaryRef}_${Date.now()}`,
+      setId: `set_${primaryRef}_${Date.now()}`,
+      serialNumber: primaryRef,
+      quotationNo,
+      invoiceNo,
+      dcNo,
+      generatedTypes: typesToCreate,
+      type: targetMode === "set" ? "quotation" : targetMode,
       issueDate: todayIso,
       validUntil: validIso,
       dueDate: validIso,
       referenceNo: "",
       poNumber: "",
-      company: activeCompany,
+      company: comp,
       client: {
         name: "",
         companyName: "",
@@ -214,29 +393,56 @@ export default function Home() {
       ],
       taxes: currentDoc.taxes,
       currency: currentDoc.currency,
-      templateId: activeTemplate.id,
-      themeColor: activeTemplate.primaryColor,
-      notes: activeCompany.defaultNotes ?? "",
-      termsAndConditions: activeCompany.defaultTerms ?? [],
+      templateId: tpl.id,
+      templateIds: linkedMap,
+      themeColor: tpl.primaryColor,
+      notes: comp.defaultNotes ?? "",
+      termsAndConditions: comp.defaultTerms ?? [],
     });
 
     setCurrentDoc(freshDoc);
-    setPreviewMode("set");
+    setPreviewMode(targetMode);
     setActiveSection("editor");
-    showToast(
-      `New Aligned Set #${nextSerial} created (${freshDoc.quotationNo} • ${freshDoc.invoiceNo} • ${freshDoc.dcNo})`
-    );
+
+    if (targetMode === "set") {
+      showToast(
+        `New Document Set created (${freshDoc.quotationNo} • ${freshDoc.invoiceNo} • ${freshDoc.dcNo})`
+      );
+    } else {
+      const label =
+        targetMode === "invoice"
+          ? `New Invoice ${freshDoc.invoiceNo}`
+          : targetMode === "dc"
+          ? `New Delivery Challan ${freshDoc.dcNo}`
+          : `New Quotation ${freshDoc.quotationNo}`;
+      showToast(`${label} created!`);
+    }
   };
 
-  // Company selection
+  // Company selection (automatically activates that company's 3 linked templates)
   const handleSelectCompany = (companyId: string) => {
     const comp = companies.find((c) => c.id === companyId);
     if (!comp) return;
     setActiveCompany(comp);
 
+    const linkedMap = buildCompanyTemplateIdsMap(
+      comp,
+      templates,
+      activeTemplate.id
+    );
+    const activeSlotType: DocumentType =
+      previewMode === "set" ? currentDoc.type : previewMode;
+    const preferredTplId = linkedMap[activeSlotType] || activeTemplate.id;
+    const preferredTpl =
+      templates.find((t) => t.id === preferredTplId) || activeTemplate;
+    setActiveTemplate(preferredTpl);
+
     const updated = recalculateDocument({
       ...currentDoc,
       company: comp,
+      templateId: preferredTpl.id,
+      templateIds: linkedMap,
+      themeColor: preferredTpl.primaryColor,
       notes: comp.defaultNotes ?? currentDoc.notes,
       termsAndConditions: comp.defaultTerms ?? currentDoc.termsAndConditions,
     });
@@ -244,26 +450,108 @@ export default function Home() {
     showToast(`Switched company to: ${comp.name}`);
   };
 
-  // Pre-Built Template selection
-  const handleSelectTemplate = (templateId: string) => {
+  // Assign a template to one of a company's 3 linked slots (quotation | invoice | dc)
+  const handleAssignCompanySlotTemplate = async (
+    companyId: string,
+    slot: DocumentType,
+    templateId: string
+  ) => {
+    const comp = companies.find((c) => c.id === companyId);
+    const tpl = templates.find((t) => t.id === templateId);
+    if (!comp || !tpl) return;
+
+    const updatedComp: CompanyProfile = {
+      ...comp,
+      linkedTemplates: {
+        ...(comp.linkedTemplates || {}),
+        [slot]: templateId,
+      },
+    };
+
+    const updatedCompanies = await saveCompanyProfile(updatedComp);
+    setCompanies(updatedCompanies);
+    if (activeCompany.id === companyId) {
+      setActiveCompany(updatedComp);
+      setCurrentDoc((prev) =>
+        recalculateDocument({
+          ...prev,
+          company: updatedComp,
+          templateIds: buildCompanyTemplateIdsMap(
+            updatedComp,
+            templates,
+            prev.templateId
+          ),
+        })
+      );
+    }
+    showToast(`Linked "${tpl.name}" to ${comp.name} (${slot.toUpperCase()})`);
+  };
+
+  // Select a Template in TemplatesView / SettingsView
+  const handleSelectTemplate = (
+    templateId: string,
+    forDocType?: DocumentType
+  ) => {
     const tpl = templates.find((t) => t.id === templateId);
     if (!tpl) return;
     setActiveTemplate(tpl);
 
+    const targetSlot =
+      forDocType ||
+      (tpl.targetDocType && tpl.targetDocType !== "all"
+        ? tpl.targetDocType
+        : undefined);
+
+    const nextTemplateIds = targetSlot
+      ? {
+          ...(currentDoc.templateIds || {}),
+          [targetSlot]: tpl.id,
+        }
+      : {
+          quotation: tpl.id,
+          invoice: tpl.id,
+          dc: tpl.id,
+        };
+
     const updated = recalculateDocument({
       ...currentDoc,
       templateId: tpl.id,
+      templateIds: nextTemplateIds,
       themeColor: tpl.primaryColor,
     });
     setCurrentDoc(updated);
-    showToast(
-      `Applied template "${tpl.name}" to Quotation, Invoice & DC Challan`
-    );
+    showToast(`Selected template "${tpl.name}"`);
+  };
+
+  // Start creating a document directly from a chosen template (e.g. an uploaded Invoice .docx)
+  const handleStartFromTemplate = (
+    tpl: TemplateTheme,
+    docType?: DocumentType
+  ) => {
+    const targetComp =
+      (tpl.companyId && companies.find((c) => c.id === tpl.companyId)) ||
+      activeCompany;
+    setActiveCompany(targetComp);
+    setActiveTemplate(tpl);
+
+    const effectiveMode: PreviewMode =
+      docType ||
+      (tpl.targetDocType && tpl.targetDocType !== "all"
+        ? tpl.targetDocType
+        : "set");
+
+    handleCreateNewSet(effectiveMode, targetComp, tpl, templates);
   };
 
   // Theme customization update
   const handleUpdateTheme = (updatedTheme: TemplateTheme) => {
     setActiveTemplate(updatedTheme);
+    setTemplates((prev) =>
+      prev.map((t) => (t.id === updatedTheme.id ? updatedTheme : t))
+    );
+    if (updatedTheme.isCustomImported) {
+      saveCustomTemplate(updatedTheme);
+    }
     setCurrentDoc((prev) =>
       recalculateDocument({
         ...prev,
@@ -285,7 +573,17 @@ export default function Home() {
     showToast(`Currency changed to ${curr.code} (${curr.symbol})`);
   };
 
-  // AI Generation from Voice / Prompt -> Updates Complete Set in one go
+  // Open Word (.docx) Importer Modal (optionally pre-targeted to a company & slot)
+  const handleOpenTemplateImporter = (
+    docType?: DocumentType,
+    companyId?: string
+  ) => {
+    setImporterInitialDocType(docType);
+    setImporterInitialCompanyId(companyId || activeCompany.id);
+    setIsTemplateImporterOpen(true);
+  };
+
+  // AI Generation from Voice / Prompt -> Updates synchronized document set
   const handleGenerateAI = async (prompt: string) => {
     if (!prompt || !prompt.trim()) return;
     setIsGeneratingAI(true);
@@ -334,7 +632,6 @@ export default function Home() {
         ...currentDoc,
         company: updatedCompany,
         type: extracted.type || currentDoc.type,
-        serialNumber: extracted.serialNumber || currentDoc.serialNumber,
         referenceNo: extracted.referenceNo ?? currentDoc.referenceNo,
         issueDate: extracted.issueDate || currentDoc.issueDate,
         validUntil: extracted.validUntil || currentDoc.validUntil,
@@ -374,7 +671,7 @@ export default function Home() {
         confetti({ particleCount: 35, spread: 65, origin: { y: 0.2 } });
       } catch {}
       showToast(
-        `Complete Set #${merged.serialNumber} Updated (${merged.quotationNo} • ${merged.invoiceNo} • ${merged.dcNo})`
+        `Document Set Updated (${merged.quotationNo} • ${merged.invoiceNo} • ${merged.dcNo})`
       );
     } catch (err: any) {
       console.warn("AI Generation handled error:", err);
@@ -384,15 +681,17 @@ export default function Home() {
     }
   };
 
-  // Save Complete Set (Quotation + Invoice + DC Challan)
+  // Save Document / Set
   const handleSaveDocument = async () => {
     setIsSaving(true);
     try {
-      const updatedList = await saveDocument(currentDoc);
+      const docToSave = ensureCurrentDocTypesAllocated(currentDoc, previewMode);
+      setCurrentDoc(docToSave);
+      const updatedList = await saveDocument(docToSave);
       setSavedDocs(updatedList);
       confetti({ particleCount: 45, spread: 60, origin: { y: 0.1 } });
       showToast(
-        `Saved Complete Set #${currentDoc.serialNumber} (${currentDoc.quotationNo}, ${currentDoc.invoiceNo}, ${currentDoc.dcNo})!`
+        `Saved (${docToSave.quotationNo} • ${docToSave.invoiceNo} • ${docToSave.dcNo})!`
       );
     } catch (err) {
       console.error("Save error:", err);
@@ -406,11 +705,13 @@ export default function Home() {
   const handleExportCompleteSetPdf = async () => {
     setIsExportingPdf(true);
     try {
-      const success = await exportCompleteSetToPdf(currentDoc);
+      const allocatedSetDoc = ensureCurrentDocTypesAllocated(currentDoc, "set");
+      setCurrentDoc(allocatedSetDoc);
+      const success = await exportCompleteSetToPdf(allocatedSetDoc);
       if (success) {
         confetti({ particleCount: 55, spread: 75, origin: { y: 0.3 } });
         showToast(
-          `Downloaded Complete Set PDF (${currentDoc.quotationNo} + ${currentDoc.invoiceNo} + ${currentDoc.dcNo})!`
+          `Downloaded Complete Set PDF (${allocatedSetDoc.quotationNo} + ${allocatedSetDoc.invoiceNo} + ${allocatedSetDoc.dcNo})!`
         );
       } else {
         showToast("Could not generate PDF. Try Print -> Save as PDF.");
@@ -426,14 +727,19 @@ export default function Home() {
   const handleExportSinglePdf = async (targetType: DocumentType) => {
     setIsExportingPdf(true);
     try {
-      const success = await exportToPdf(currentDoc, targetType);
+      const allocatedDoc = ensureCurrentDocTypesAllocated(
+        currentDoc,
+        targetType
+      );
+      setCurrentDoc(allocatedDoc);
+      const success = await exportToPdf(allocatedDoc, targetType);
       if (success) {
         const num =
           targetType === "invoice"
-            ? currentDoc.invoiceNo
+            ? allocatedDoc.invoiceNo
             : targetType === "dc"
-            ? currentDoc.dcNo
-            : currentDoc.quotationNo;
+            ? allocatedDoc.dcNo
+            : allocatedDoc.quotationNo;
         showToast(`Downloaded ${num} PDF!`);
       } else {
         showToast("Could not generate PDF.");
@@ -445,35 +751,87 @@ export default function Home() {
     }
   };
 
-  // Word Template Imported Handler
+  // Word Template Imported Handler — Links uploaded template to company slot & opens editor if requested
   const handleTemplateImported = async (
     newTpl: TemplateTheme,
-    newComp: CompanyProfile
+    newComp: CompanyProfile,
+    options?: { openInEditor?: boolean; targetDocType?: DocumentType }
   ) => {
-    const updatedCompanies = await saveCompanyProfile(newComp);
-    setCompanies(updatedCompanies);
-    setActiveCompany(newComp);
+    const slot =
+      options?.targetDocType ||
+      (newTpl.targetDocType && newTpl.targetDocType !== "all"
+        ? newTpl.targetDocType
+        : "invoice");
 
-    const updatedTemplates = await saveCustomTemplate(newTpl);
-    setTemplates(updatedTemplates);
-    setActiveTemplate(newTpl);
-
-    const updatedDoc = recalculateDocument({
-      ...currentDoc,
-      company: newComp,
-      templateId: newTpl.id,
-      themeColor: newTpl.primaryColor,
-      termsAndConditions:
-        newComp.defaultTerms || currentDoc.termsAndConditions,
-      notes: newComp.defaultNotes || currentDoc.notes,
-    });
-
-    setCurrentDoc(updatedDoc);
-    setActiveSection("editor");
-    confetti({ particleCount: 70, spread: 90, origin: { y: 0.3 } });
-    showToast(
-      `Template "${newTpl.name}" imported for Quotation, Invoice & DC!`
+    // Reuse existing company profile if ID or normalized company name matches
+    const existingMatch = companies.find(
+      (c) =>
+        c.id === newComp.id ||
+        c.name.trim().toLowerCase() === newComp.name.trim().toLowerCase()
     );
+    const mergedCompBase: CompanyProfile = existingMatch
+      ? {
+          ...existingMatch,
+          tagline: existingMatch.tagline || newComp.tagline,
+          address: existingMatch.address || newComp.address,
+          phone: existingMatch.phone || newComp.phone,
+          email: existingMatch.email || newComp.email,
+          ntnNumber: existingMatch.ntnNumber || newComp.ntnNumber,
+          bankDetails: existingMatch.bankDetails || newComp.bankDetails,
+          logoUrl: existingMatch.logoUrl || newComp.logoUrl,
+        }
+      : newComp;
+
+    const enrichedTpl: TemplateTheme = {
+      ...newTpl,
+      companyId: mergedCompBase.id,
+      targetDocType: slot,
+    };
+
+    const enrichedComp: CompanyProfile = {
+      ...mergedCompBase,
+      linkedTemplates: {
+        ...(mergedCompBase.linkedTemplates || {}),
+        [slot]: enrichedTpl.id,
+      },
+    };
+
+    const updatedTemplates = await saveCustomTemplate(enrichedTpl);
+    setTemplates(updatedTemplates);
+    setActiveTemplate(enrichedTpl);
+
+    const updatedCompanies = await saveCompanyProfile(enrichedComp);
+    setCompanies(updatedCompanies);
+    setActiveCompany(enrichedComp);
+
+    const linkedMap = buildCompanyTemplateIdsMap(
+      enrichedComp,
+      updatedTemplates,
+      enrichedTpl.id
+    );
+
+    if (options?.openInEditor !== false) {
+      handleCreateNewSet(slot, enrichedComp, enrichedTpl, updatedTemplates);
+      try {
+        confetti({ particleCount: 65, spread: 85, origin: { y: 0.3 } });
+      } catch {}
+      showToast(
+        `Uploaded & applied "${enrichedTpl.name}" (${slot.toUpperCase()}) for ${enrichedComp.name}!`
+      );
+    } else {
+      setCurrentDoc((prev) =>
+        recalculateDocument({
+          ...prev,
+          company: enrichedComp,
+          templateId: enrichedTpl.id,
+          templateIds: linkedMap,
+          themeColor: enrichedTpl.primaryColor,
+        })
+      );
+      showToast(
+        `Saved ${slot.toUpperCase()} template for ${enrichedComp.name}! Upload the next slot now.`
+      );
+    }
   };
 
   // Load Saved Set into Editor
@@ -481,20 +839,39 @@ export default function Home() {
     doc: InvoiceDocument,
     targetMode: PreviewMode = "set"
   ) => {
+    hasAllocatedSessionDocRef.current = true;
     const normalized = recalculateDocument(doc);
-    setCurrentDoc(normalized);
-    setPreviewMode(targetMode);
     const comp =
       companies.find((c) => c.id === normalized.company.id) ||
       normalized.company;
     setActiveCompany(comp);
+
+    const linkedMap =
+      normalized.templateIds ||
+      buildCompanyTemplateIdsMap(comp, templates, normalized.templateId);
+    const withTemplates = recalculateDocument({
+      ...normalized,
+      company: comp,
+      templateIds: linkedMap,
+    });
+
+    setCurrentDoc(withTemplates);
+    setPreviewMode(targetMode);
     const tpl =
-      templates.find((t) => t.id === normalized.templateId) || templates[0];
+      templates.find((t) => t.id === withTemplates.templateId) || templates[0];
     setActiveTemplate(tpl);
     setActiveSection("editor");
     showToast(
-      `Loaded Set #${normalized.serialNumber} (${normalized.quotationNo} • ${normalized.invoiceNo} • ${normalized.dcNo})`
+      `Loaded (${withTemplates.quotationNo} • ${withTemplates.invoiceNo} • ${withTemplates.dcNo})`
     );
+  };
+
+  const handleSidebarNavigate = (section: WorkspaceSection) => {
+    if (section === "editor") {
+      handleOpenEditor(previewMode);
+    } else {
+      setActiveSection(section);
+    }
   };
 
   return (
@@ -502,7 +879,7 @@ export default function Home() {
       {/* Persistent Collapsible Left Sidebar */}
       <AppSidebar
         activeSection={activeSection}
-        onNavigate={(section) => setActiveSection(section)}
+        onNavigate={handleSidebarNavigate}
         savedCount={savedDocs.length}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
@@ -516,21 +893,14 @@ export default function Home() {
           activeSection={activeSection}
           document={currentDoc}
           companies={companies}
-          templates={templates}
           activeCompany={activeCompany}
-          activeTemplate={activeTemplate}
           onSelectCompany={handleSelectCompany}
-          onSelectTemplate={handleSelectTemplate}
-          onSelectCurrency={handleSelectCurrency}
-          onNavigate={setActiveSection}
-          onCreateNewSet={handleCreateNewSet}
+          onNavigate={handleSidebarNavigate}
+          onCreateNewSet={(mode) => handleCreateNewSet(mode || "set")}
           onSaveDocument={handleSaveDocument}
           onExportCompleteSetPdf={handleExportCompleteSetPdf}
           onExportSinglePdf={handleExportSinglePdf}
-          onPrint={() => window.print()}
-          onOpenWhatsApp={() => setIsWhatsAppModalOpen(true)}
           onOpenCompanyModal={() => setIsCompanyModalOpen(true)}
-          onOpenTemplateImporter={() => setIsTemplateImporterOpen(true)}
           onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
           isSaving={isSaving}
           isExportingPdf={isExportingPdf}
@@ -539,18 +909,19 @@ export default function Home() {
         {/* Workspace Active Section Content */}
         {activeSection === "home" && (
           <HomeLandingView
-            document={currentDoc}
             savedDocs={savedDocs}
-            onStartCreateSet={(mode) => handleOpenEditor(mode || "set")}
-            onNavigate={setActiveSection}
-            onOpenTemplateImporter={() => setIsTemplateImporterOpen(true)}
+            onStartCreateSet={(mode, focusTarget) =>
+              handleOpenEditor(mode || "set", focusTarget)
+            }
+            onNavigate={handleSidebarNavigate}
+            onOpenTemplateImporter={() => handleOpenTemplateImporter()}
             onLoadSavedDocument={handleLoadSavedDocument}
           />
         )}
 
         {activeSection === "editor" && (
           <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-0 overflow-hidden print-visible-container">
-            {/* Left Split Panel: Organized Document Forms & Docked AI Assistant (5 Cols) */}
+            {/* Left Split Panel: Prominent AI Assistant + Clean Collapsible Sections (5 Cols) */}
             <div className="lg:col-span-5 h-full min-h-0 overflow-hidden no-print">
               <EditorSidebar
                 document={currentDoc}
@@ -560,8 +931,13 @@ export default function Home() {
                   setCurrentDoc(recalculateDocument(updated))
                 }
                 onUpdateTheme={handleUpdateTheme}
+                onOpenTemplateImporter={(dt) =>
+                  handleOpenTemplateImporter(dt, activeCompany.id)
+                }
                 onGenerateAI={handleGenerateAI}
                 isGeneratingAI={isGeneratingAI}
+                initialSection={editorInitialSection}
+                aiFocusTrigger={aiFocusTrigger}
               />
             </div>
 
@@ -570,8 +946,12 @@ export default function Home() {
               <DocumentPreview
                 document={currentDoc}
                 theme={activeTemplate}
+                templates={templates}
+                activeCompany={activeCompany}
                 previewMode={previewMode}
                 onChangePreviewMode={handleChangePreviewMode}
+                onPrint={() => window.print()}
+                onOpenWhatsApp={() => setIsWhatsAppModalOpen(true)}
                 isEditable={true}
                 onUpdateDocument={(updated) =>
                   setCurrentDoc(recalculateDocument(updated))
@@ -590,18 +970,22 @@ export default function Home() {
               setSavedDocs(updated);
               showToast("Document set removed.");
             }}
-            onCreateNewSet={() => handleOpenEditor("set")}
+            onCreateNewSet={() => handleCreateNewSet("set")}
           />
         )}
 
         {activeSection === "templates" && (
           <TemplatesView
             templates={templates}
+            companies={companies}
+            activeCompany={activeCompany}
             activeTemplate={activeTemplate}
+            onSelectCompany={handleSelectCompany}
             onSelectTemplate={handleSelectTemplate}
+            onAssignCompanySlotTemplate={handleAssignCompanySlotTemplate}
             onUpdateTheme={handleUpdateTheme}
-            onOpenTemplateImporter={() => setIsTemplateImporterOpen(true)}
-            onOpenEditor={() => handleOpenEditor("set")}
+            onOpenTemplateImporter={handleOpenTemplateImporter}
+            onStartFromTemplate={handleStartFromTemplate}
           />
         )}
 
@@ -609,8 +993,13 @@ export default function Home() {
           <CompaniesView
             companies={companies}
             activeCompany={activeCompany}
+            templates={templates}
             onSelectCompany={handleSelectCompany}
             onOpenCompanyModal={() => setIsCompanyModalOpen(true)}
+            onManageTemplates={(companyId) => {
+              handleSelectCompany(companyId);
+              setActiveSection("templates");
+            }}
             onDeleteCompany={async (id) => {
               const updated = await deleteCompanyProfile(id);
               setCompanies(updated);
@@ -638,10 +1027,8 @@ export default function Home() {
             onSelectTemplate={handleSelectTemplate}
             onSelectCurrency={handleSelectCurrency}
             onChangePreviewMode={handleChangePreviewMode}
-            onUpdateSerial={(serial) =>
-              setCurrentDoc((prev) =>
-                recalculateDocument({ ...prev, serialNumber: serial })
-              )
+            onUpdateReferenceNumbers={(refs) =>
+              setCurrentDoc((prev) => recalculateDocument({ ...prev, ...refs }))
             }
           />
         )}
@@ -687,6 +1074,10 @@ export default function Home() {
       <WordTemplateImporterModal
         isOpen={isTemplateImporterOpen}
         onClose={() => setIsTemplateImporterOpen(false)}
+        companies={companies}
+        activeCompany={activeCompany}
+        initialDocType={importerInitialDocType}
+        initialCompanyId={importerInitialCompanyId}
         onTemplateImported={handleTemplateImported}
       />
 

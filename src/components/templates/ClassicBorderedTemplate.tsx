@@ -3,10 +3,10 @@
 import React from "react";
 import { InvoiceDocument, TemplateTheme } from "@/types";
 import {
-  extractSerialCore,
   formatCurrency,
   recalculateDocument,
 } from "@/lib/math-engine";
+import { normalizeManualReferenceNumber } from "@/lib/sequence-manager";
 
 interface TemplateProps {
   document: InvoiceDocument;
@@ -96,18 +96,27 @@ export const ClassicBorderedTemplate: React.FC<TemplateProps> = ({
               <span
                 contentEditable={isEditable}
                 suppressContentEditableWarning
-                onBlur={(e) =>
-                  commitUpdate({
-                    serialNumber: extractSerialCore(e.currentTarget.textContent || ""),
-                  })
-                }
+                onBlur={(e) => {
+                  const normalizedRef = normalizeManualReferenceNumber(
+                    doc.type,
+                    e.currentTarget.textContent || ""
+                  );
+                  commitUpdate(
+                    doc.type === "invoice"
+                      ? { invoiceNo: normalizedRef }
+                      : doc.type === "dc"
+                      ? { dcNo: normalizedRef }
+                      : { quotationNo: normalizedRef }
+                  );
+                }}
                 className="editable-field font-bold"
               >
                 {doc.docNumber}
               </span>
             </span>
             <span>
-              <strong>Set:</strong> {doc.serialNumber}
+              <strong>Refs:</strong> {doc.quotationNo} | {doc.invoiceNo} |{" "}
+              {doc.dcNo}
             </span>
             <span>
               <strong>Date:</strong> {doc.issueDate}

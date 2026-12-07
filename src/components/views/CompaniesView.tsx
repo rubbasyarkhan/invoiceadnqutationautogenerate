@@ -1,9 +1,8 @@
 "use client";
 
 import React from "react";
-import { CompanyProfile } from "@/types";
+import { CompanyProfile, TemplateTheme } from "@/types";
 import {
-  Building2,
   Plus,
   Check,
   Edit3,
@@ -12,21 +11,26 @@ import {
   Phone,
   Mail,
   Landmark,
+  UploadCloud,
 } from "lucide-react";
 
 interface CompaniesViewProps {
   companies: CompanyProfile[];
   activeCompany: CompanyProfile;
+  templates?: TemplateTheme[];
   onSelectCompany: (companyId: string) => void;
   onOpenCompanyModal: () => void;
+  onManageTemplates?: (companyId: string) => void;
   onDeleteCompany: (companyId: string) => Promise<void>;
 }
 
 export const CompaniesView: React.FC<CompaniesViewProps> = ({
   companies,
   activeCompany,
+  templates = [],
   onSelectCompany,
   onOpenCompanyModal,
+  onManageTemplates,
   onDeleteCompany,
 }) => {
   return (
@@ -39,8 +43,9 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
               Company Profiles
             </h1>
             <p className="text-sm text-[#5B6777] mt-0.5">
-              Manage your business entities, letterheads, tax identifiers and
-              bank remittance details.
+              Manage your business entities, letterheads, bank details and 3
+              linked Word (.docx) templates (Quotation, Invoice &amp; Delivery
+              Challan).
             </p>
           </div>
 
@@ -58,6 +63,19 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {companies.map((comp) => {
             const isActive = comp.id === activeCompany.id;
+            const hasQt = Boolean(
+              comp.linkedTemplates?.quotation &&
+                templates.some((t) => t.id === comp.linkedTemplates?.quotation)
+            );
+            const hasInv = Boolean(
+              comp.linkedTemplates?.invoice &&
+                templates.some((t) => t.id === comp.linkedTemplates?.invoice)
+            );
+            const hasDc = Boolean(
+              comp.linkedTemplates?.dc &&
+                templates.some((t) => t.id === comp.linkedTemplates?.dc)
+            );
+
             return (
               <div
                 key={comp.id}
@@ -129,9 +147,35 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                       </p>
                     )}
                   </div>
+
+                  {/* Linked 3-Template Status Pills */}
+                  <div className="pt-2 space-y-1.5">
+                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 block">
+                      Linked Templates
+                    </span>
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {[
+                        { label: "Quotation", uploaded: hasQt },
+                        { label: "Invoice", uploaded: hasInv },
+                        { label: "Challan (DC)", uploaded: hasDc },
+                      ].map((slot) => (
+                        <span
+                          key={slot.label}
+                          className={`px-2.5 py-1 rounded-lg font-semibold border ${
+                            slot.uploaded
+                              ? "bg-[#EAF8F3] border-[#C5EBE0] text-[#073B3A]"
+                              : "bg-slate-50 border-slate-200 text-slate-500"
+                          }`}
+                        >
+                          {slot.uploaded ? "✓ " : ""}
+                          {slot.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -144,6 +188,17 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Edit</span>
                     </button>
+
+                    {onManageTemplates && (
+                      <button
+                        type="button"
+                        onClick={() => onManageTemplates(comp.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EAF8F3] hover:bg-[#D5F0E6] text-[#073B3A] text-xs font-semibold transition"
+                      >
+                        <UploadCloud className="w-3.5 h-3.5 text-[#0D6E66]" />
+                        <span>3 Templates</span>
+                      </button>
+                    )}
 
                     {companies.length > 1 && (
                       <button
