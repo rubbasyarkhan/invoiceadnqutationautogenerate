@@ -1419,49 +1419,35 @@ export async function parseDocxFile(
     );
   }
 
-  // Assign specific recipientField slots ("att", "role", "company") across consecutive recipient lines
+  // Assign specific recipientField slots ("att", "role", "company") while stripping old customer data from the template
   const recipientParas = preTableParagraphs.filter(
     (p) => p.role === "recipient-line"
   );
-  let extractedClient: ImportedDocxBlueprint["extractedClient"];
+  const extractedClient: ImportedDocxBlueprint["extractedClient"] = undefined;
   if (recipientParas.length > 0) {
     metaLayout = "att-block";
     if (recipientParas.length === 1) {
-      const raw = recipientParas[0].text.replace(/^(?:att|attn|attention|to|m\/s)\.?\s*:?\s*/i, "").trim();
-      recipientParas[0].recipientField = /^att/i.test(recipientParas[0].text)
-        ? "att"
-        : "company";
-      extractedClient = {
-        contactPerson: /^att/i.test(recipientParas[0].text) ? raw : undefined,
-        companyName: !/^att/i.test(recipientParas[0].text) ? raw : undefined,
-        name: raw,
-      };
+      const isAtt = /^att/i.test(recipientParas[0].text);
+      recipientParas[0].recipientField = isAtt ? "att" : "company";
+      recipientParas[0].text = isAtt ? "ATT:" : "";
     } else if (recipientParas.length === 2) {
-      const l0 = recipientParas[0].text.replace(/^(?:att|attn|attention|to)\.?\s*:?\s*/i, "").trim();
-      const l1 = recipientParas[1].text.trim();
+      const isAtt = /^att/i.test(recipientParas[0].text);
       recipientParas[0].recipientField = "att";
+      recipientParas[0].text = isAtt ? "ATT:" : "";
       recipientParas[1].recipientField = "company";
-      extractedClient = {
-        contactPerson: l0,
-        companyName: l1,
-        name: l1,
-      };
+      recipientParas[1].text = "";
     } else {
-      const l0 = recipientParas[0].text.replace(/^(?:att|attn|attention|to)\.?\s*:?\s*/i, "").trim();
-      const l1 = recipientParas[1].text.trim();
-      const l2 = recipientParas[2].text.trim();
+      const isAtt = /^att/i.test(recipientParas[0].text);
       recipientParas[0].recipientField = "att";
+      recipientParas[0].text = isAtt ? "ATT:" : "";
       recipientParas[1].recipientField = "role";
+      recipientParas[1].text = "";
       recipientParas[2].recipientField = "company";
+      recipientParas[2].text = "";
       for (let k = 3; k < recipientParas.length; k++) {
         recipientParas[k].recipientField = "extra";
+        recipientParas[k].text = "";
       }
-      extractedClient = {
-        contactPerson: l0,
-        designation: l1,
-        companyName: l2,
-        name: l2,
-      };
     }
   }
 
@@ -1940,14 +1926,6 @@ function extractCompanyAndTerms(
     }
   }
 
-  let extractedNote = "";
-  const noteLine = allDocLines.find((l) =>
-    /^(?:note|notes|remarks)\s*:/i.test(l)
-  );
-  if (noteLine) {
-    extractedNote = noteLine.replace(/^(?:note|notes|remarks)\s*:\s*/i, "").trim();
-  }
-
   return {
     name: companyName,
     tagline: tagline || undefined,
@@ -1964,7 +1942,7 @@ function extractCompanyAndTerms(
       defaultTerms.length > 0
         ? Array.from(new Set(defaultTerms)).slice(0, 6)
         : [],
-    defaultNotes: extractedNote,
+    defaultNotes: "",
   };
 }
 

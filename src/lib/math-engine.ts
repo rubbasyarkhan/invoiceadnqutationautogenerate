@@ -137,7 +137,7 @@ export function calculateLineItem(item: Partial<LineItem>, index: number = 0): L
     discountPercent,
     taxPercent: Number(item.taxPercent) || 0,
     total: Math.round(total * 100) / 100,
-    remarks: item.remarks ?? "In Good Order",
+    remarks: item.remarks ?? "",
     customFields: item.customFields,
   };
 }
@@ -222,15 +222,16 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
 
   const company = doc.company || DEFAULT_SAMPLE_COMPANIES[0];
   const client = doc.client || {
-    name: "Millat Engineering Works",
-    companyName: "Millat Engineering Works",
-    contactPerson: "Mr. Tariq Mehmood",
-    email: "procurement@millateng.com",
-    phone: "+92 321 4455667",
-    address: "Plot 88, Sundar Industrial Estate, Raiwind Road, Lahore",
-    city: "Lahore",
-    country: "Pakistan",
-    ntnNumber: "3298412-1",
+    name: "",
+    companyName: "",
+    contactPerson: "",
+    designation: "",
+    email: "",
+    phone: "",
+    address: "",
+    city: "",
+    country: "",
+    ntnNumber: "",
   };
 
   return {
@@ -252,7 +253,7 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
     client,
     deliveryDetails: {
       deliveryDate: doc.deliveryDetails?.deliveryDate ?? issueDate,
-      dispatchThrough: doc.deliveryDetails?.dispatchThrough ?? "Company Transport / By Hand",
+      dispatchThrough: doc.deliveryDetails?.dispatchThrough ?? "",
       vehicleNo: doc.deliveryDetails?.vehicleNo ?? "",
       driverName: doc.deliveryDetails?.driverName ?? "",
       driverPhone: doc.deliveryDetails?.driverPhone ?? "",
@@ -275,18 +276,9 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
     templateIds: doc.templateIds,
     themeColor: doc.themeColor || "#0f766e",
     fontFamily: doc.fontFamily || "inter",
-    notes:
-      doc.notes ??
-      "Rates are based on standard specifications. Goods once sold cannot be returned without prior written approval.",
-    dcNotes:
-      doc.dcNotes ??
-      "Please receive the above-mentioned goods/materials in good order and condition and return signed copy.",
-    termsAndConditions: doc.termsAndConditions ?? [
-      "Validity: 15 days from issuance date.",
-      "Payment: 50% advance along with Purchase Order, 50% on delivery.",
-      "Delivery: Within 2 to 3 weeks after order confirmation.",
-      "Warranty: 12 months comprehensive warranty against manufacturing defects.",
-    ],
+    notes: doc.notes ?? "",
+    dcNotes: doc.dcNotes ?? "",
+    termsAndConditions: doc.termsAndConditions ?? [],
     status: doc.status || "draft",
     isCompleteSet: true,
     createdAt: doc.createdAt || Date.now(),
@@ -349,28 +341,15 @@ export function createInitialSampleQuotation(serialNumber?: string): InvoiceDocu
     {
       id: "item_1",
       serialNo: 1,
-      itemCode: "MTR-5HP-001",
-      description: "5HP Heavy Duty 3-Phase Industrial Induction Motor",
-      specification: "1440 RPM, 400V 50Hz, Cast Iron Frame, Class F Insulation, IP55 Enclosure",
-      quantity: 2,
-      unit: "units",
-      unitPrice: 50000,
-      discountPercent: 0,
-      total: 100000,
-      remarks: "Tested & Packed",
-    },
-    {
-      id: "item_2",
-      serialNo: 2,
-      itemCode: "VLV-SOL-002",
-      description: "High Pressure Solenoid Valve Assembly 2-Inch",
-      specification: "Stainless Steel 316 Body, 24V DC Coils, Operating Pressure up to 40 Bar",
-      quantity: 4,
+      itemCode: "",
+      description: "",
+      specification: "",
+      quantity: 1,
       unit: "pcs",
-      unitPrice: 15000,
-      discountPercent: 5,
-      total: 57000,
-      remarks: "Complete with Coils",
+      unitPrice: 0,
+      discountPercent: 0,
+      total: 0,
+      remarks: "",
     },
   ];
 
@@ -383,11 +362,14 @@ export function createInitialSampleQuotation(serialNumber?: string): InvoiceDocu
     dcNo: "DC-001",
     generatedTypes: ["quotation", "invoice", "dc"],
     type: "quotation",
-    referenceNo: "PO-2026-104",
-    poNumber: "PO-2026-104",
+    referenceNo: "",
+    poNumber: "",
     company,
     items: initialItems,
-    taxes: [{ id: "tax_1", name: "Sales Tax (GST)", rate: 18, amount: 0 }],
+    taxes: [],
+    notes: "",
+    dcNotes: "",
+    termsAndConditions: [],
     currency: DEFAULT_CURRENCIES.PKR,
   });
 }

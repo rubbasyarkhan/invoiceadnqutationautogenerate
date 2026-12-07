@@ -32,6 +32,7 @@ interface EditorSidebarProps {
   onUpdateDocument: (doc: InvoiceDocument) => void;
   onUpdateTheme: (theme: TemplateTheme) => void;
   onOpenTemplateImporter?: (docType?: DocumentType) => void;
+  onClearData?: () => void;
   onGenerateAI: (prompt: string) => Promise<void>;
   isGeneratingAI: boolean;
   initialSection?: AccordionSection;
@@ -54,6 +55,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   onUpdateDocument,
   onUpdateTheme,
   onOpenTemplateImporter,
+  onClearData,
   onGenerateAI,
   isGeneratingAI,
   initialSection = "items",
@@ -164,14 +166,27 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           autoFocusTrigger={aiFocusTrigger}
         />
 
-        {/* Divider Label */}
-        <div className="flex items-center justify-between gap-3 px-1 pt-1">
+        {/* Divider Label + Clear All Data Action */}
+        <div className="flex items-center justify-between gap-2 px-1 pt-1">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 whitespace-nowrap">
             Or Edit Manually
           </span>
-          <span className="text-[11px] font-mono font-semibold text-[#0D6E66] whitespace-nowrap truncate">
-            {doc.quotationNo} • {doc.invoiceNo} • {doc.dcNo}
-          </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="text-[11px] font-mono font-semibold text-[#0D6E66] whitespace-nowrap truncate">
+              {doc.quotationNo} • {doc.invoiceNo} • {doc.dcNo}
+            </span>
+            {onClearData && (
+              <button
+                type="button"
+                onClick={onClearData}
+                className="px-2 py-1 rounded-lg bg-white border border-[#E4E9EE] hover:border-rose-300 hover:bg-rose-50 text-[11px] font-semibold text-slate-600 hover:text-rose-700 inline-flex items-center gap-1 transition shrink-0"
+                title="Clear all customer, item, tax, and note fields"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Clear Data</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 2. CLEAN SINGLE-OPEN ACCORDION SECTIONS */}
@@ -202,7 +217,10 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
 
               <div className="flex items-center gap-2 shrink-0">
                 <span className="text-[11px] text-[#5B6777] font-medium max-w-[120px] truncate">
-                  {doc.client.companyName || doc.client.name || "Set buyer"}
+                  {doc.client.companyName ||
+                    doc.client.name ||
+                    doc.client.contactPerson ||
+                    "Set buyer"}
                 </span>
                 {openSection === "customer" ? (
                   <ChevronDown className="w-4 h-4 text-slate-400" />
@@ -245,6 +263,48 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                       value={doc.issueDate}
                       onChange={(e) => updateDoc({ issueDate: e.target.value })}
                       className="w-full px-3 py-2.5 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">
+                      Attention / Contact (ATT:)
+                    </label>
+                    <input
+                      type="text"
+                      value={doc.client.contactPerson || ""}
+                      onChange={(e) =>
+                        updateDoc({
+                          client: {
+                            ...doc.client,
+                            contactPerson: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder="e.g. Procurement Manager"
+                      className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">
+                      Designation / Title
+                    </label>
+                    <input
+                      type="text"
+                      value={doc.client.designation || ""}
+                      onChange={(e) =>
+                        updateDoc({
+                          client: {
+                            ...doc.client,
+                            designation: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder="Optional"
+                      className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
                     />
                   </div>
                 </div>
@@ -350,16 +410,16 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[#5B6777] font-medium mb-1">
-                          Contact Person
+                          Customer Email
                         </label>
                         <input
-                          type="text"
-                          value={doc.client.contactPerson || ""}
+                          type="email"
+                          value={doc.client.email || ""}
                           onChange={(e) =>
                             updateDoc({
                               client: {
                                 ...doc.client,
-                                contactPerson: e.target.value,
+                                email: e.target.value,
                               },
                             })
                           }

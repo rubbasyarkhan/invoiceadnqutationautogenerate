@@ -18,6 +18,35 @@ const STORAGE_KEYS = {
   DOCUMENTS: "quotai_saved_documents",
 };
 
+const LEGACY_SAMPLE_COMPANY_IDS = new Set(["comp_naim_eng", "comp_tech_sol"]);
+
+function cleanCompanyList(list: CompanyProfile[]): CompanyProfile[] {
+  const filtered = list.filter((c) => !LEGACY_SAMPLE_COMPANY_IDS.has(c.id));
+  return filtered.length > 0 ? filtered : DEFAULT_SAMPLE_COMPANIES;
+}
+
+function sanitizeCustomTemplate(tpl: TemplateTheme): TemplateTheme {
+  if (!tpl.isCustomImported || !tpl.docxBlueprint) return tpl;
+  const bp = tpl.docxBlueprint;
+  const cleanedPre = bp.preTableParagraphs?.map((p) => {
+    if (p.role !== "recipient-line") return p;
+    const keepAtt =
+      p.recipientField === "att" || /^att/i.test(p.text || "");
+    return {
+      ...p,
+      text: keepAtt ? "ATT:" : "",
+    };
+  });
+  return {
+    ...tpl,
+    docxBlueprint: {
+      ...bp,
+      extractedClient: undefined,
+      preTableParagraphs: cleanedPre,
+    },
+  };
+}
+
 /**
  * Load Companies
  */
@@ -31,8 +60,9 @@ export async function getStoredCompanies(): Promise<CompanyProfile[]> {
       if (!snap.empty) {
         const list: CompanyProfile[] = [];
         snap.forEach((d) => list.push(d.data() as CompanyProfile));
-        localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(list));
-        return list;
+        const cleaned = cleanCompanyList(list);
+        localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(cleaned));
+        return cleaned;
       }
     } catch (err) {
       console.warn("Firestore companies fetch failed, falling back to local:", err);
@@ -43,7 +73,11 @@ export async function getStoredCompanies(): Promise<CompanyProfile[]> {
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const cleaned = cleanCompanyList(parsed);
+        localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(cleaned));
+        return cleaned;
+      }
     } catch (e) {}
   }
 
@@ -55,7 +89,9 @@ export async function getStoredCompanies(): Promise<CompanyProfile[]> {
  * Save Company
  */
 export async function saveCompanyProfile(company: CompanyProfile): Promise<CompanyProfile[]> {
-  const list = await getStoredCompanies();
+  const list = (await getStoredCompanies()).filter(
+    (c) => c.id !== "comp_default" || company.id === "comp_default"
+  );
   const index = list.findIndex((c) => c.id === company.id);
   const updatedCompany = { ...company, updatedAt: Date.now() };
 
@@ -98,7 +134,7 @@ export async function deleteCompanyProfile(companyId: string): Promise<CompanyPr
     }
   }
 
-  return updatedList;
+  return updatedList.length > 0 ? updatedList : DEFAULT_SAMPLE_COMPANIES;
 }
 
 let sessionCustomTemplatesCache: TemplateTheme[] = [];
@@ -109,7 +145,9 @@ let sessionCustomTemplatesCache: TemplateTheme[] = [];
 export async function getStoredTemplates(): Promise<TemplateTheme[]> {
   if (typeof window === "undefined") return BUILTIN_TEMPLATES;
 
-  let customTemplates: TemplateTheme[] = [...sessionCustomTemplatesCache];
+  let customTemplates: TemplateTheme[] = sessionCustomTemplatesCache.map(
+    sanitizeCustomTemplate
+  );
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.TEMPLATES);
     if (raw) {
@@ -117,7 +155,7 @@ export async function getStoredTemplates(): Promise<TemplateTheme[]> {
       if (Array.isArray(parsed)) {
         for (const t of parsed) {
           if (!customTemplates.some((ct) => ct.id === t.id)) {
-            customTemplates.push(t);
+            customTemplates.push(sanitizeCustomTemplate(t));
           }
         }
       }
@@ -130,7 +168,9 @@ export async function getStoredTemplates(): Promise<TemplateTheme[]> {
       const snap = await getDocs(collection(db, `users/${user.uid}/templates`));
       if (!snap.empty) {
         const firestoreTemplates: TemplateTheme[] = [];
-        snap.forEach((d) => firestoreTemplates.push(d.data() as TemplateTheme));
+        snap.forEach((d) =>
+          firestoreTemplates.push(sanitizeCustomTemplate(d.data() as TemplateTheme))
+        );
         for (const ft of firestoreTemplates) {
           if (!customTemplates.some((ct) => ct.id === ft.id)) {
             customTemplates.push(ft);

@@ -121,13 +121,33 @@ export default function Home() {
 
         const storedComps = await getStoredCompanies();
         setCompanies(storedComps);
-        const defComp =
-          storedComps.find((c) => c.isDefault) || storedComps[0];
-        if (defComp) setActiveCompany(defComp);
 
         const storedTpls = await getStoredTemplates();
         setTemplates(storedTpls);
-        if (storedTpls[0]) setActiveTemplate(storedTpls[0]);
+
+        const defComp =
+          storedComps.find(
+            (c) => c.linkedTemplates && Object.values(c.linkedTemplates).some(Boolean)
+          ) ||
+          storedComps.find((c) => c.id !== "comp_default") ||
+          storedComps.find((c) => c.isDefault) ||
+          storedComps[0];
+        if (defComp) setActiveCompany(defComp);
+
+        const customForComp = defComp
+          ? storedTpls.find(
+              (t) =>
+                t.id === defComp.linkedTemplates?.quotation ||
+                t.id === defComp.linkedTemplates?.invoice ||
+                t.id === defComp.linkedTemplates?.dc ||
+                (t.isCustomImported && t.companyId === defComp.id)
+            )
+          : undefined;
+        const initialTpl =
+          customForComp ||
+          storedTpls.find((t) => t.isCustomImported) ||
+          storedTpls[0];
+        if (initialTpl) setActiveTemplate(initialTpl);
 
         const docs = await getSavedDocuments();
         setSavedDocs(docs);
@@ -140,7 +160,7 @@ export default function Home() {
           const linkedMap = buildCompanyTemplateIdsMap(
             targetComp,
             storedTpls,
-            storedTpls[0]?.id
+            initialTpl?.id
           );
 
           setCurrentDoc((prev) =>
@@ -151,7 +171,9 @@ export default function Home() {
               dcNo: nextDc,
               generatedTypes: [],
               company: targetComp,
+              templateId: initialTpl?.id || prev.templateId,
               templateIds: linkedMap,
+              themeColor: initialTpl?.primaryColor || prev.themeColor,
             })
           );
         }
@@ -353,15 +375,11 @@ export default function Home() {
         : quotationNo;
 
     const bp = tpl.isCustomImported ? tpl.docxBlueprint : undefined;
-    const extClient = bp?.extractedClient;
 
-    const initialTaxes = bp
-      ? bp.hasTaxInTemplate
-        ? currentDoc.taxes.length > 0
-          ? currentDoc.taxes
-          : [{ id: "tax_1", name: "Sales Tax (GST)", rate: 18, amount: 0 }]
-        : []
-      : currentDoc.taxes;
+    const initialTaxes =
+      bp && bp.hasTaxInTemplate
+        ? [{ id: "tax_1", name: "Sales Tax (GST)", rate: 18, amount: 0 }]
+        : [];
 
     const freshDoc = recalculateDocument({
       id: `doc_${primaryRef}_${Date.now()}`,
@@ -379,40 +397,39 @@ export default function Home() {
       poNumber: "",
       company: comp,
       client: {
-        name: extClient?.name || "",
-        companyName: extClient?.companyName || "",
-        contactPerson: extClient?.contactPerson || "",
-        designation: extClient?.designation || "",
+        name: "",
+        companyName: "",
+        contactPerson: "",
+        designation: "",
         phone: "",
         email: "",
-        address: extClient?.address || "",
+        address: "",
         ntnNumber: "",
       },
       items: [
         {
           id: `item_${Date.now()}`,
           serialNo: 1,
-          itemCode: "SN-001",
-          description: bp ? "" : "Enter Item / Material Description",
+          itemCode: "",
+          description: "",
           specification: "",
           quantity: 1,
           unit: "pcs",
           unitPrice: 0,
           discountPercent: 0,
           total: 0,
-          remarks: bp ? "" : "Delivered in Good Order",
+          remarks: "",
         },
       ],
       taxes: initialTaxes,
+      overallDiscountValue: 0,
       currency: currentDoc.currency,
       templateId: tpl.id,
       templateIds: linkedMap,
       themeColor: tpl.primaryColor,
-      notes: bp ? comp.defaultNotes ?? "" : comp.defaultNotes ?? "",
-      dcNotes: bp ? comp.defaultNotes ?? "" : undefined,
-      termsAndConditions: bp
-        ? comp.defaultTerms ?? []
-        : comp.defaultTerms ?? [],
+      notes: "",
+      dcNotes: "",
+      termsAndConditions: comp.defaultTerms ?? [],
     });
 
     setCurrentDoc(freshDoc);
@@ -432,6 +449,49 @@ export default function Home() {
           : `New Quotation ${freshDoc.quotationNo}`;
       showToast(`${label} created!`);
     }
+  };
+
+  // Clear all customer, items, discount, tax, and note fields while keeping active template & reference numbers
+  const handleClearDocumentData = () => {
+    setCurrentDoc((prev) =>
+      recalculateDocument({
+        ...prev,
+        referenceNo: "",
+        poNumber: "",
+        client: {
+          name: "",
+          companyName: "",
+          contactPerson: "",
+          designation: "",
+          phone: "",
+          email: "",
+          address: "",
+          ntnNumber: "",
+        },
+        items: [
+          {
+            id: `item_${Date.now()}`,
+            serialNo: 1,
+            itemCode: "",
+            description: "",
+            specification: "",
+            quantity: 1,
+            unit: "pcs",
+            unitPrice: 0,
+            discountPercent: 0,
+            total: 0,
+            remarks: "",
+          },
+        ],
+        overallDiscountValue: 0,
+        taxes: [],
+        shippingFee: 0,
+        notes: "",
+        dcNotes: "",
+        termsAndConditions: [],
+      })
+    );
+    showToast("Cleared all document fields — template is blank and ready.");
   };
 
   // Company selection (automatically activates that company's 3 linked templates)
@@ -949,6 +1009,7 @@ export default function Home() {
                 onOpenTemplateImporter={(dt) =>
                   handleOpenTemplateImporter(dt, activeCompany.id)
                 }
+                onClearData={handleClearDocumentData}
                 onGenerateAI={handleGenerateAI}
                 isGeneratingAI={isGeneratingAI}
                 initialSection={editorInitialSection}

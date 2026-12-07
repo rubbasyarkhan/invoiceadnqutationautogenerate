@@ -328,39 +328,56 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
     }
 
     if (p.role === "recipient-line") {
-      const style: React.CSSProperties = {
+      const hasDedicatedCompanyLine = Boolean(
+        bp.preTableParagraphs?.some(
+          (rp) => rp.role === "recipient-line" && rp.recipientField === "company"
+        )
+      );
+
+      const baseTextStyle: React.CSSProperties = {
         paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
         fontWeight: p.bold !== false ? 700 : 500,
-        textDecoration: p.underline ? "underline" : undefined,
-        textUnderlineOffset: p.underline ? "3px" : undefined,
-        fontSize: p.fontSizePt ? `${Math.min(14, Math.max(10.5, p.fontSizePt))}pt` : "11pt",
+        fontSize: p.fontSizePt
+          ? `${Math.min(14, Math.max(10.5, p.fontSizePt))}pt`
+          : "11pt",
         color: "#000000",
       };
 
       if (p.recipientField === "att") {
-        const hasPrefixAtt = /^att/i.test(p.text);
-        const prefix = hasPrefixAtt ? "ATT: " : "";
-        const val =
-          client.contactPerson ||
-          bp.extractedClient?.contactPerson ||
-          client.companyName ||
-          client.name ||
-          "Customer Name";
+        const prefix =
+          /^att/i.test(p.text) || p.recipientField === "att" ? "ATT: " : "";
+        const val = hasDedicatedCompanyLine
+          ? client.contactPerson || ""
+          : client.contactPerson || client.companyName || client.name || "";
+
         return (
-          <div key={p.id} className="mt-4 mb-1 leading-snug" style={style}>
-            {prefix}
+          <div
+            key={p.id}
+            className="mt-4 mb-1 leading-snug"
+            style={{
+              ...baseTextStyle,
+              textDecoration: val && p.underline ? "underline" : undefined,
+              textUnderlineOffset: val && p.underline ? "3px" : undefined,
+            }}
+          >
+            <span
+              style={{
+                textDecoration: p.underline ? "underline" : undefined,
+                textUnderlineOffset: p.underline ? "3px" : undefined,
+              }}
+            >
+              {prefix}
+            </span>
             <span
               contentEditable={isEditable}
               suppressContentEditableWarning
               onBlur={(e) =>
                 handleUpdateClient(
-                  client.contactPerson || bp.extractedClient?.contactPerson
-                    ? "contactPerson"
-                    : "companyName",
+                  hasDedicatedCompanyLine ? "contactPerson" : "companyName",
                   e.currentTarget.textContent || ""
                 )
               }
-              className="editable-field uppercase"
+              className="editable-field uppercase inline-block min-w-[140px]"
             >
               {val}
             </span>
@@ -369,14 +386,18 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
       }
 
       if (p.recipientField === "role") {
-        const roleVal =
-          client.designation ||
-          bp.extractedClient?.designation ||
-          client.address ||
-          "";
-        if (!roleVal && !isEditable) return null;
+        const roleVal = client.designation || "";
+        if (!roleVal) return null;
         return (
-          <div key={p.id} className="my-1 leading-snug" style={style}>
+          <div
+            key={p.id}
+            className="my-1 leading-snug"
+            style={{
+              ...baseTextStyle,
+              textDecoration: p.underline ? "underline" : undefined,
+              textUnderlineOffset: p.underline ? "3px" : undefined,
+            }}
+          >
             <span
               contentEditable={isEditable}
               suppressContentEditableWarning
@@ -388,20 +409,25 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
               }
               className="editable-field uppercase"
             >
-              {roleVal || p.text}
+              {roleVal}
             </span>
           </div>
         );
       }
 
       if (p.recipientField === "company") {
-        const compVal =
-          client.companyName ||
-          client.name ||
-          bp.extractedClient?.companyName ||
-          p.text;
+        const compVal = client.companyName || client.name || "";
+        if (!compVal) return null;
         return (
-          <div key={p.id} className="my-1 mb-3 leading-snug" style={style}>
+          <div
+            key={p.id}
+            className="my-1 mb-3 leading-snug"
+            style={{
+              ...baseTextStyle,
+              textDecoration: p.underline ? "underline" : undefined,
+              textUnderlineOffset: p.underline ? "3px" : undefined,
+            }}
+          >
             <span
               contentEditable={isEditable}
               suppressContentEditableWarning
@@ -419,11 +445,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         );
       }
 
-      return (
-        <div key={p.id} className="my-0.5 leading-snug" style={style}>
-          {p.text}
-        </div>
-      );
+      return null;
     }
 
     if (p.role === "doc-title") {
@@ -556,11 +578,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
             className="px-2.5 py-2 font-semibold text-slate-900 align-top"
             style={verticalOnlyBorder}
           >
-            {isBlankStarterRow ? (
-              <span className="no-print text-slate-300">1</span>
-            ) : (
-              item.serialNo || idx + 1
-            )}
+            {isBlankStarterRow ? "" : item.serialNo || idx + 1}
           </td>
         );
 
@@ -601,13 +619,9 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                   (e.currentTarget.textContent || "").trim()
                 )
               }
-              className={`font-semibold editable-field ${
-                isBlankStarterRow ? "text-slate-300 no-print" : "text-slate-900"
-              }`}
+              className="font-semibold text-slate-900 editable-field min-h-[20px]"
             >
-              {isBlankStarterRow
-                ? "Click here, type in sidebar, or use AI to add items..."
-                : item.description}
+              {isBlankStarterRow ? "" : item.description}
             </div>
             {!isBlankStarterRow &&
               !hasSeparateSpecCol &&
@@ -931,9 +945,9 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                       e.currentTarget.textContent || ""
                     )
                   }
-                  className="font-bold text-sm text-slate-900 editable-field"
+                  className="font-bold text-sm text-slate-900 editable-field min-h-[20px]"
                 >
-                  {client.companyName || client.name || "Customer Name"}
+                  {client.companyName || client.name || ""}
                 </div>
                 {client.contactPerson && (
                   <div className="text-[11px] text-slate-700 mt-0.5">
@@ -1024,9 +1038,9 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                 e.currentTarget.textContent || ""
               )
             }
-            className="font-bold text-sm text-slate-900 editable-field"
+            className="font-bold text-sm text-slate-900 editable-field min-h-[20px]"
           >
-            {client.companyName || client.name || "Customer Name"}
+            {client.companyName || client.name || ""}
           </div>
           {client.contactPerson && (
             <p className="text-[11px] text-slate-700">
