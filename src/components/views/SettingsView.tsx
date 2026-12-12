@@ -263,47 +263,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* 3. Account & Cloud Sync */}
+        {/* 3. Automatic Cross-Device Cloud Sync */}
         <div className="rounded-2xl bg-white border border-[#E4E9EE] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Cloud className="w-4 h-4 text-[#109E78]" />
               <h2 className="font-outfit text-base font-bold text-slate-900">
-                Cloud Sync & Workspace Storage
+                Automatic Cloud Sync (Laptop &amp; Mobile)
               </h2>
             </div>
             <p className="text-xs text-[#5B6777]">
-              {user && !user.isAnonymous
-                ? `Signed in as ${user.displayName || user.email}. Document sets (${savedCount}), companies (${companies.length}), and uploaded templates (${customTemplates.length}) sync automatically.`
-                : `Workspace currently holds ${savedCount} saved sets, ${companies.length} companies, and ${customTemplates.length} uploaded templates. Sign in with Google to sync across devices.`}
+              Your uploaded templates ({customTemplates.length}), companies (
+              {companies.length}), saved sets ({savedCount}), and reference
+              numbers sync automatically to the cloud — no sign-in needed.
+              Anything you upload on laptop shows up immediately on your phone.
             </p>
           </div>
 
-          {user && !user.isAnonymous ? (
-            <button
-              type="button"
-              onClick={async () => {
-                await signOutUser();
-                setUser(null);
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs transition shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={async () => {
-                const u = await signInWithGoogle();
-                setUser(u);
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold text-xs shadow-sm transition shrink-0"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Sign in with Google</span>
-            </button>
-          )}
+          <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#EAF8F3] border border-[#C5EBE0] text-[#073B3A] font-semibold text-xs shrink-0">
+            <Cloud className="w-3.5 h-3.5 text-[#0D6E66]" />
+            <span>Auto-Sync Active</span>
+          </span>
         </div>
 
         {/* 4. Reset Workspace (Fresh Start) */}

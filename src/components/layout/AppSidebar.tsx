@@ -40,31 +40,19 @@ const NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
   showCount?: boolean;
 }[] = [
-  { id: "home", domId: "nav-home", label: "Home", icon: Home },
+  { id: "home", domId: "nav-home", label: "Home & Templates", icon: Home },
   {
     id: "editor",
     domId: "nav-create-set",
-    label: "Create New Set",
+    label: "Create Document",
     icon: FilePlus2,
   },
   {
     id: "saved",
     domId: "nav-saved-sets",
-    label: "Saved Sets",
+    label: "Saved History",
     icon: History,
     showCount: true,
-  },
-  {
-    id: "templates",
-    domId: "nav-templates",
-    label: "Templates",
-    icon: LayoutGrid,
-  },
-  {
-    id: "companies",
-    domId: "nav-companies",
-    label: "Companies",
-    icon: Building2,
   },
   {
     id: "settings",

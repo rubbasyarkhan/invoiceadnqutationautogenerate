@@ -26,18 +26,19 @@ import {
 import { buildCompanyTemplateIdsMap } from "@/lib/template-resolver";
 import { fallbackConversationalExtraction } from "@/lib/ai-extractor";
 import {
-  getStoredCompanies,
+  hydrateWorkspaceFromCloud,
   saveCompanyProfile,
   deleteCompanyProfile,
-  getStoredTemplates,
   saveCustomTemplate,
   deleteCustomTemplate,
-  getSavedDocuments,
   saveDocument,
   deleteDocument,
-  ensureOneTimeFreshStart,
   resetAllWorkspaceData,
 } from "@/lib/storage-manager";
+import {
+  parseDocxFile,
+  buildImportedTemplateAndCompany,
+} from "@/lib/docx-parser";
 import { exportCompleteSetToPdf, exportToPdf } from "@/lib/export-utils";
 import {
   AppSidebar,
@@ -62,27 +63,25 @@ import { WordTemplateImporterModal } from "@/components/modals/WordTemplateImpor
 import { WhatsAppModal } from "@/components/modals/WhatsAppModal";
 import confetti from "canvas-confetti";
 
-import {
-  getCurrentUser,
-  ensureAuthenticatedUser,
-  subscribeToUserDocuments,
-} from "@/lib/firebase";
-
 export default function Home() {
-  // Primary Navigation State — First Screen lands on Home Page
+  // Primary Navigation State — First Screen lands on Home & Templates
   const [activeSection, setActiveSection] =
     useState<WorkspaceSection>("home");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] =
     useState<boolean>(false);
+  const [mobileEditorTab, setMobileEditorTab] = useState<"form" | "preview">(
+    "form"
+  );
   const [editorInitialSection, setEditorInitialSection] =
     useState<AccordionSection>("items");
   const [aiFocusTrigger, setAiFocusTrigger] = useState<number>(0);
+  const [cloudSynced, setCloudSynced] = useState<boolean>(false);
 
   // Tracks whether an initial working document has been allocated in this session
   const hasAllocatedSessionDocRef = useRef<boolean>(false);
 
-  // Core Business Data States — starts completely clean with zero companies/saved sets
+  // Core Business Data States — starts completely clean and hydrates from Cloud (/api/workspace)
   const [companies, setCompanies] = useState<CompanyProfile[]>([]);
   const [templates, setTemplates] =
     useState<TemplateTheme[]>(BUILTIN_TEMPLATES);
@@ -95,7 +94,7 @@ export default function Home() {
   const [currentDoc, setCurrentDoc] = useState<InvoiceDocument>(() =>
     createInitialSampleQuotation()
   );
-  const [previewMode, setPreviewMode] = useState<PreviewMode>("set");
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("quotation");
   const [savedDocs, setSavedDocs] = useState<InvoiceDocument[]>([]);
 
   // Loading / Generation states
@@ -115,35 +114,33 @@ export default function Home() {
   >(undefined);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
 
-  // Load stored data on mount & subscribe to Firestore (without incrementing counters on Home load)
+  // Hydrate shared workspace from Cloud (/api/workspace) on mount and whenever device tab regains focus
   useEffect(() => {
-    let unsubscribeFirestore: (() => void) | null = null;
+    let isMounted = true;
 
     async function loadData() {
       try {
-        const user = getCurrentUser() || (await ensureAuthenticatedUser());
+        const cloud = await hydrateWorkspaceFromCloud();
+        if (!isMounted) return;
 
-        // One-time clean-slate reset removing legacy test companies, templates, documents & counters
-        await ensureOneTimeFreshStart();
-
-        const storedComps = await getStoredCompanies();
-        setCompanies(storedComps);
-
-        const storedTpls = await getStoredTemplates();
-        setTemplates(storedTpls);
+        setCloudSynced(cloud.cloudSynced);
+        setCompanies(cloud.companies);
+        setTemplates(cloud.templates);
+        setSavedDocs(cloud.documents);
 
         const defComp =
-          storedComps.find(
-            (c) => c.linkedTemplates && Object.values(c.linkedTemplates).some(Boolean)
+          cloud.companies.find(
+            (c) =>
+              c.linkedTemplates && Object.values(c.linkedTemplates).some(Boolean)
           ) ||
-          storedComps.find((c) => c.isDefault) ||
-          storedComps[0] ||
+          cloud.companies.find((c) => c.isDefault) ||
+          cloud.companies[0] ||
           EMPTY_COMPANY_PLACEHOLDER;
         setActiveCompany(defComp);
 
         const customForComp =
           defComp.id !== "comp_empty"
-            ? storedTpls.find(
+            ? cloud.templates.find(
                 (t) =>
                   t.id === defComp.linkedTemplates?.quotation ||
                   t.id === defComp.linkedTemplates?.invoice ||
@@ -153,20 +150,17 @@ export default function Home() {
             : undefined;
         const initialTpl =
           customForComp ||
-          storedTpls.find((t) => t.isCustomImported) ||
-          storedTpls[0];
+          cloud.templates.find((t) => t.isCustomImported) ||
+          cloud.templates[0];
         if (initialTpl) setActiveTemplate(initialTpl);
 
-        const docs = await getSavedDocuments();
-        setSavedDocs(docs);
-
         if (!hasAllocatedSessionDocRef.current) {
-          const nextQt = peekNextReferenceNumber("quotation", docs);
-          const nextInv = peekNextReferenceNumber("invoice", docs);
-          const nextDc = peekNextReferenceNumber("dc", docs);
+          const nextQt = peekNextReferenceNumber("quotation", cloud.documents);
+          const nextInv = peekNextReferenceNumber("invoice", cloud.documents);
+          const nextDc = peekNextReferenceNumber("dc", cloud.documents);
           const linkedMap = buildCompanyTemplateIdsMap(
             defComp,
-            storedTpls,
+            cloud.templates,
             initialTpl?.id
           );
 
@@ -184,13 +178,6 @@ export default function Home() {
             })
           );
         }
-
-        if (user && user.uid) {
-          const unsub = subscribeToUserDocuments(user.uid, (firestoreDocs) => {
-            setSavedDocs((firestoreDocs || []).map((d) => recalculateDocument(d)));
-          });
-          if (unsub) unsubscribeFirestore = unsub;
-        }
       } catch (err) {
         console.error("Initial load error:", err);
       }
@@ -198,14 +185,18 @@ export default function Home() {
 
     loadData();
 
-    const handleAuthChange = () => {
-      loadData();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        loadData();
+      }
     };
-    window.addEventListener("auth_state_changed", handleAuthChange);
+    window.addEventListener("focus", loadData);
+    document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
-      window.removeEventListener("auth_state_changed", handleAuthChange);
-      if (unsubscribeFirestore) unsubscribeFirestore();
+      isMounted = false;
+      window.removeEventListener("focus", loadData);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 
@@ -909,15 +900,61 @@ export default function Home() {
         })
       );
       showToast(
-        `Saved ${slot.toUpperCase()} template for ${enrichedComp.name}! Upload the next slot now.`
+        `Saved ${slot.toUpperCase()} template for ${enrichedComp.name} & synced to cloud!`
       );
     }
+  };
+
+  // 1-Click Direct Word (.docx) Upload — Zero-Modal Flow for Non-Tech Users
+  const handleQuickUploadDocx = async (file: File, docType: DocumentType) => {
+    const buffer = await file.arrayBuffer();
+    const parsed = await parseDocxFile(buffer, file.name);
+    if (!parsed.text.trim() && parsed.blueprint.columns.length === 0) {
+      throw new Error(
+        "Could not read this Word file. Please upload a valid .docx file."
+      );
+    }
+
+    const existingComp =
+      companies.length > 0 && activeCompany.id !== "comp_empty"
+        ? activeCompany
+        : undefined;
+
+    const built = buildImportedTemplateAndCompany(parsed, {
+      overrideDocType: docType,
+      existingCompany: existingComp,
+      fileName: file.name,
+    });
+
+    await handleTemplateImported(built.template, built.company, {
+      openInEditor: activeSection === "editor",
+      targetDocType: docType,
+    });
+  };
+
+  const handleDeleteTemplate = async (tplId: string) => {
+    const updatedTpls = await deleteCustomTemplate(tplId);
+    setTemplates(updatedTpls);
+    const nextCustom = updatedTpls.find((t) => t.isCustomImported);
+    const nextActiveTpl =
+      activeTemplate.id === tplId
+        ? nextCustom || BUILTIN_TEMPLATES[0]
+        : activeTemplate;
+    setActiveTemplate(nextActiveTpl);
+    setCurrentDoc((prev) =>
+      recalculateDocument({
+        ...prev,
+        templateId: nextActiveTpl.id,
+        themeColor: nextActiveTpl.primaryColor,
+      })
+    );
+    showToast("Template removed & synced to cloud.");
   };
 
   // Load Saved Set into Editor
   const handleLoadSavedDocument = (
     doc: InvoiceDocument,
-    targetMode: PreviewMode = "set"
+    targetMode: PreviewMode = "quotation"
   ) => {
     hasAllocatedSessionDocRef.current = true;
     const normalized = recalculateDocument(doc);
@@ -976,7 +1013,7 @@ export default function Home() {
           activeCompany={activeCompany}
           onSelectCompany={handleSelectCompany}
           onNavigate={handleSidebarNavigate}
-          onCreateNewSet={(mode) => handleCreateNewSet(mode || "set")}
+          onCreateNewSet={(mode) => handleCreateNewSet(mode || "quotation")}
           onSaveDocument={handleSaveDocument}
           onExportCompleteSetPdf={handleExportCompleteSetPdf}
           onExportSinglePdf={handleExportSinglePdf}
@@ -990,8 +1027,14 @@ export default function Home() {
         {activeSection === "home" && (
           <HomeLandingView
             savedDocs={savedDocs}
+            companies={companies}
+            activeCompany={activeCompany}
+            templates={templates}
+            cloudSynced={cloudSynced}
+            onQuickUploadDocx={handleQuickUploadDocx}
+            onDeleteTemplate={handleDeleteTemplate}
             onStartCreateSet={(mode, focusTarget) =>
-              handleOpenEditor(mode || "set", focusTarget)
+              handleOpenEditor(mode || "quotation", focusTarget)
             }
             onNavigate={handleSidebarNavigate}
             onOpenTemplateImporter={() => handleOpenTemplateImporter()}
@@ -1000,46 +1043,83 @@ export default function Home() {
         )}
 
         {activeSection === "editor" && (
-          <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-0 overflow-hidden print-visible-container">
-            {/* Left Split Panel: Prominent AI Assistant + Clean Collapsible Sections (5 Cols) */}
-            <div className="lg:col-span-5 h-full min-h-0 overflow-hidden no-print">
-              <EditorSidebar
-                document={currentDoc}
-                theme={activeTemplate}
-                templates={templates}
-                onUpdateDocument={(updated) =>
-                  setCurrentDoc(recalculateDocument(updated))
-                }
-                onUpdateTheme={handleUpdateTheme}
-                onOpenTemplateImporter={(dt) =>
-                  handleOpenTemplateImporter(dt, activeCompany.id)
-                }
-                onClearData={handleClearDocumentData}
-                onGenerateAI={handleGenerateAI}
-                isGeneratingAI={isGeneratingAI}
-                initialSection={editorInitialSection}
-                aiFocusTrigger={aiFocusTrigger}
-              />
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden print-visible-container">
+            {/* Mobile Edit / Preview Switcher Bar */}
+            <div className="lg:hidden flex items-center gap-2 px-4 py-2 bg-white border-b border-[#E4E9EE] no-print shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileEditorTab("form")}
+                className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
+                  mobileEditorTab === "form"
+                    ? "bg-[#073B3A] text-white"
+                    : "bg-[#F4F7F8] text-slate-600"
+                }`}
+              >
+                1. Fill Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileEditorTab("preview")}
+                className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
+                  mobileEditorTab === "preview"
+                    ? "bg-[#073B3A] text-white"
+                    : "bg-[#F4F7F8] text-slate-600"
+                }`}
+              >
+                2. View Document
+              </button>
             </div>
 
-            {/* Right Split Panel: Spacious Live A4 Preview (7 Cols) */}
-            <div className="lg:col-span-7 h-full min-h-0 overflow-hidden flex flex-col print-visible-container">
-              <DocumentPreview
-                document={currentDoc}
-                theme={activeTemplate}
-                templates={templates}
-                activeCompany={activeCompany}
-                previewMode={previewMode}
-                onChangePreviewMode={handleChangePreviewMode}
-                onPrint={() => window.print()}
-                onOpenWhatsApp={() => setIsWhatsAppModalOpen(true)}
-                isEditable={true}
-                onUpdateDocument={(updated) =>
-                  setCurrentDoc(recalculateDocument(updated))
-                }
-              />
-            </div>
-          </main>
+            <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-0 overflow-hidden print-visible-container">
+              {/* Left Split Panel: AI Assistant + Simple Form Sections (5 Cols) */}
+              <div
+                className={`lg:col-span-5 h-full min-h-0 overflow-hidden no-print ${
+                  mobileEditorTab === "form" ? "block" : "hidden lg:block"
+                }`}
+              >
+                <EditorSidebar
+                  document={currentDoc}
+                  theme={activeTemplate}
+                  templates={templates}
+                  onUpdateDocument={(updated) =>
+                    setCurrentDoc(recalculateDocument(updated))
+                  }
+                  onUpdateTheme={handleUpdateTheme}
+                  onOpenTemplateImporter={(dt) =>
+                    handleOpenTemplateImporter(dt, activeCompany.id)
+                  }
+                  onClearData={handleClearDocumentData}
+                  onGenerateAI={handleGenerateAI}
+                  isGeneratingAI={isGeneratingAI}
+                  initialSection={editorInitialSection}
+                  aiFocusTrigger={aiFocusTrigger}
+                />
+              </div>
+
+              {/* Right Split Panel: Live A4 Preview of Uploaded Template (7 Cols) */}
+              <div
+                className={`lg:col-span-7 h-full min-h-0 overflow-hidden flex flex-col print-visible-container ${
+                  mobileEditorTab === "preview" ? "flex" : "hidden lg:flex"
+                }`}
+              >
+                <DocumentPreview
+                  document={currentDoc}
+                  theme={activeTemplate}
+                  templates={templates}
+                  activeCompany={activeCompany}
+                  previewMode={previewMode}
+                  onChangePreviewMode={handleChangePreviewMode}
+                  onPrint={() => window.print()}
+                  onOpenWhatsApp={() => setIsWhatsAppModalOpen(true)}
+                  onQuickUploadDocx={handleQuickUploadDocx}
+                  isEditable={true}
+                  onUpdateDocument={(updated) =>
+                    setCurrentDoc(recalculateDocument(updated))
+                  }
+                />
+              </div>
+            </main>
+          </div>
         )}
 
         {activeSection === "saved" && (
@@ -1051,7 +1131,7 @@ export default function Home() {
               setSavedDocs(updated);
               showToast("Document set removed.");
             }}
-            onCreateNewSet={() => handleCreateNewSet("set")}
+            onCreateNewSet={() => handleCreateNewSet("quotation")}
           />
         )}
 
@@ -1064,24 +1144,7 @@ export default function Home() {
             onSelectCompany={handleSelectCompany}
             onSelectTemplate={handleSelectTemplate}
             onAssignCompanySlotTemplate={handleAssignCompanySlotTemplate}
-            onDeleteTemplate={async (tplId) => {
-              const updatedTpls = await deleteCustomTemplate(tplId);
-              setTemplates(updatedTpls);
-              const nextCustom = updatedTpls.find((t) => t.isCustomImported);
-              const nextActiveTpl =
-                activeTemplate.id === tplId
-                  ? nextCustom || BUILTIN_TEMPLATES[0]
-                  : activeTemplate;
-              setActiveTemplate(nextActiveTpl);
-              setCurrentDoc((prev) =>
-                recalculateDocument({
-                  ...prev,
-                  templateId: nextActiveTpl.id,
-                  themeColor: nextActiveTpl.primaryColor,
-                })
-              );
-              showToast("Template deleted.");
-            }}
+            onDeleteTemplate={handleDeleteTemplate}
             onUpdateTheme={handleUpdateTheme}
             onOpenTemplateImporter={handleOpenTemplateImporter}
             onStartFromTemplate={handleStartFromTemplate}

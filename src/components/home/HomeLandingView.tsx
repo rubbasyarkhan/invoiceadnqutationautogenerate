@@ -1,8 +1,13 @@
 "use client";
 
-import React from "react";
-import { InvoiceDocument, PreviewMode } from "@/types";
-import { HeroDocumentsIllustration } from "./HeroDocumentsIllustration";
+import React, { useState } from "react";
+import {
+  CompanyProfile,
+  DocumentType,
+  InvoiceDocument,
+  PreviewMode,
+  TemplateTheme,
+} from "@/types";
 import { WorkspaceSection } from "../layout/AppSidebar";
 import { formatCurrency } from "@/lib/math-engine";
 import {
@@ -10,332 +15,340 @@ import {
   FileText,
   Receipt,
   Truck,
-  Link2,
-  Mic,
-  Download,
   UploadCloud,
-  LayoutGrid,
+  CheckCircle2,
+  Cloud,
+  Loader2,
+  Trash2,
   Sparkles,
-  ArrowUpRight,
+  Clock,
 } from "lucide-react";
 
 export type EditorFocusTarget = "ai" | "customer" | "items" | "preview";
 
 interface HomeLandingViewProps {
   savedDocs: InvoiceDocument[];
-  onStartCreateSet: (mode?: PreviewMode, focusTarget?: EditorFocusTarget) => void;
+  companies: CompanyProfile[];
+  activeCompany: CompanyProfile;
+  templates: TemplateTheme[];
+  cloudSynced: boolean;
+  onQuickUploadDocx: (file: File, docType: DocumentType) => Promise<void>;
+  onDeleteTemplate: (templateId: string) => Promise<void>;
+  onStartCreateSet: (
+    mode?: PreviewMode,
+    focusTarget?: EditorFocusTarget
+  ) => void;
   onNavigate: (section: WorkspaceSection) => void;
   onOpenTemplateImporter: () => void;
   onLoadSavedDocument: (doc: InvoiceDocument, mode?: PreviewMode) => void;
 }
 
+const SLOTS: {
+  type: DocumentType;
+  title: string;
+  subtitle: string;
+  refHint: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    type: "quotation",
+    title: "1. Quotation",
+    subtitle: "Upload your Quotation Word (.docx) file",
+    refHint: "QT-001",
+    icon: FileText,
+  },
+  {
+    type: "invoice",
+    title: "2. Invoice",
+    subtitle: "Upload your Invoice Word (.docx) file",
+    refHint: "INV-001",
+    icon: Receipt,
+  },
+  {
+    type: "dc",
+    title: "3. Delivery Challan",
+    subtitle: "Upload your Challan Word (.docx) file",
+    refHint: "DC-001",
+    icon: Truck,
+  },
+];
+
 export const HomeLandingView: React.FC<HomeLandingViewProps> = ({
   savedDocs,
+  activeCompany,
+  templates,
+  cloudSynced,
+  onQuickUploadDocx,
+  onDeleteTemplate,
   onStartCreateSet,
   onNavigate,
-  onOpenTemplateImporter,
   onLoadSavedDocument,
 }) => {
+  const [uploadingSlot, setUploadingSlot] = useState<DocumentType | null>(null);
+  const [uploadError, setUploadError] = useState<string>("");
+
+  const customTemplates = templates.filter((t) => Boolean(t.isCustomImported));
+  const hasAnyUploadedTemplate = customTemplates.length > 0;
+
+  const getUploadedForSlot = (slot: DocumentType): TemplateTheme | undefined => {
+    const linkedId = activeCompany.linkedTemplates?.[slot];
+    if (linkedId) {
+      const found = customTemplates.find((t) => t.id === linkedId);
+      if (found) return found;
+    }
+    return customTemplates.find((t) => t.targetDocType === slot);
+  };
+
+  const handleFilePick = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    slot: DocumentType
+  ) => {
+    setUploadError("");
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (
+      !file.name.toLowerCase().endsWith(".docx") &&
+      !file.name.toLowerCase().endsWith(".doc")
+    ) {
+      setUploadError("Please select a Microsoft Word (.docx) file.");
+      return;
+    }
+
+    setUploadingSlot(slot);
+    try {
+      await onQuickUploadDocx(file, slot);
+    } catch (err: any) {
+      setUploadError(
+        err?.message || "Could not read this Word file. Please try another .docx file."
+      );
+    } finally {
+      setUploadingSlot(null);
+    }
+  };
+
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 sm:py-11 space-y-10">
-        {/* 1. Hero Section — Clear Purpose & Brand-Neutral Product Diagram */}
-        <section className="rounded-3xl bg-white border border-[#E4E9EE] shadow-[0_4px_24px_-6px_rgba(15,23,42,0.04)] p-6 sm:p-10 lg:p-12">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            {/* Left Copy & Primary Actions */}
-            <div className="lg:col-span-6 space-y-5">
-              <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#0D6E66]">
-                3 Business Documents • One Simple Step
-              </p>
-
-              <h1 className="font-outfit text-3xl sm:text-4xl xl:text-[40px] font-bold text-slate-900 tracking-tight leading-[1.16]">
-                All Your Business Documents. One Smart Workspace.
-              </h1>
-
-              <p className="text-base text-[#5B6777] leading-relaxed max-w-xl">
-                Stop typing the same order three times. Just speak or type your
-                items once — DocSet prepares your{" "}
-                <strong className="font-semibold text-slate-800">
-                  Quotation
-                </strong>
-                ,{" "}
-                <strong className="font-semibold text-slate-800">
-                  Tax Invoice
-                </strong>{" "}
-                and{" "}
-                <strong className="font-semibold text-slate-800">
-                  Delivery Challan
-                </strong>{" "}
-                together with synchronized details and separate reference
-                sequences.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  id="hero-create-set-btn"
-                  onClick={() => onStartCreateSet("set", "ai")}
-                  className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold text-sm shadow-sm transition active:scale-[0.99]"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Create New Set</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  id="hero-import-docx-btn"
-                  onClick={onOpenTemplateImporter}
-                  className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl bg-[#F4F7F8] hover:bg-[#EAF0F2] border border-[#E4E9EE] text-slate-800 font-semibold text-sm transition"
-                >
-                  <UploadCloud className="w-4 h-4 text-[#0D6E66]" />
-                  <span>Upload Word (.docx)</span>
-                </button>
-              </div>
-
-              <p className="text-xs text-slate-400 pt-1">
-                Free to start • Works with AI &amp; Voice • Instant A4 PDF
-                download
-              </p>
-            </div>
-
-            {/* Right Simplified, Brand-Neutral Product Illustration */}
-            <div className="lg:col-span-6">
-              <HeroDocumentsIllustration
-                onOpenPreviewMode={(mode) => onStartCreateSet(mode)}
-                onStartWithAI={() => onStartCreateSet("set", "ai")}
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* 2. What Gets Created Together (Simple, Easy-to-Understand Document Cards) */}
-        <section className="space-y-4">
+      <div className="max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-9 space-y-6">
+        {/* Clean Header + Cloud Sync Status */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="font-outfit text-xl font-bold text-slate-900 tracking-tight">
-              Enter Once, Get All Three Documents
-            </h2>
-            <p className="text-sm text-[#5B6777] mt-0.5">
-              Click any document below to open and preview it in the workspace.
+            <h1 className="font-outfit text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+              {hasAnyUploadedTemplate
+                ? "Your Document Workspace is Ready"
+                : "Upload Your Word Template to Begin"}
+            </h1>
+            <p className="text-sm text-[#5B6777] mt-1">
+              {hasAnyUploadedTemplate
+                ? "Enter your customer and items once — DocSet fills your exact uploaded template automatically."
+                : "Just pick your Microsoft Word (.docx) file below. No setup or formatting needed."}
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            <button
-              type="button"
-              onClick={() => onStartCreateSet("quotation")}
-              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-6 flex flex-col justify-between transition hover:shadow-sm group"
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="w-10 h-10 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                    <FileText className="w-5 h-5" />
-                  </div>
-                  <span className="font-mono text-xs font-semibold text-[#0D6E66] bg-[#EAF8F3] px-2.5 py-1 rounded-lg">
-                    QT-0001
-                  </span>
-                </div>
-                <h3 className="font-outfit text-lg font-bold text-slate-900">
-                  1. Quotation
-                </h3>
-                <p className="text-sm text-[#5B6777] leading-relaxed">
-                  Share clear prices, item details and validity dates with your
-                  customer before confirming the order.
-                </p>
-              </div>
-              <span className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] inline-flex items-center gap-1.5 group-hover:gap-2 transition-all">
-                <span>Create Quotation</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onStartCreateSet("invoice")}
-              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-6 flex flex-col justify-between transition hover:shadow-sm group"
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="w-10 h-10 rounded-xl bg-[#EAF8F3] text-[#073B3A] flex items-center justify-center">
-                    <Receipt className="w-5 h-5" />
-                  </div>
-                  <span className="font-mono text-xs font-semibold text-[#073B3A] bg-[#EAF8F3] px-2.5 py-1 rounded-lg">
-                    INV-0001
-                  </span>
-                </div>
-                <h3 className="font-outfit text-lg font-bold text-slate-900">
-                  2. Tax Invoice
-                </h3>
-                <p className="text-sm text-[#5B6777] leading-relaxed">
-                  Bill your customer accurately with automatic totals, tax
-                  calculation, amount in words and bank details.
-                </p>
-              </div>
-              <span className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] inline-flex items-center gap-1.5 group-hover:gap-2 transition-all">
-                <span>Create Invoice</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onStartCreateSet("dc")}
-              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-6 flex flex-col justify-between transition hover:shadow-sm group"
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="w-10 h-10 rounded-xl bg-[#EAF8F3] text-[#109E78] flex items-center justify-center">
-                    <Truck className="w-5 h-5" />
-                  </div>
-                  <span className="font-mono text-xs font-semibold text-[#0D6E66] bg-[#EAF8F3] px-2.5 py-1 rounded-lg">
-                    DC-0001
-                  </span>
-                </div>
-                <h3 className="font-outfit text-lg font-bold text-slate-900">
-                  3. Delivery Challan
-                </h3>
-                <p className="text-sm text-[#5B6777] leading-relaxed">
-                  Print a clean delivery slip showing item quantities and
-                  signature spaces — without displaying prices.
-                </p>
-              </div>
-              <span className="mt-5 pt-3 border-t border-slate-100 text-xs font-semibold text-[#0D6E66] inline-flex items-center gap-1.5 group-hover:gap-2 transition-all">
-                <span>Create Delivery Challan</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
+          <div
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border self-start sm:self-auto shrink-0 ${
+              cloudSynced
+                ? "bg-[#EAF8F3] border-[#C5EBE0] text-[#073B3A]"
+                : "bg-slate-50 border-slate-200 text-slate-600"
+            }`}
+          >
+            <Cloud className="w-4 h-4 text-[#0D6E66]" />
+            <span>
+              {cloudSynced
+                ? "Synced on Laptop & Mobile"
+                : "Connecting Cloud Sync..."}
+            </span>
           </div>
-        </section>
+        </div>
 
-        {/* 3. Clickable Feature Cards — Navigate Directly to Each Feature */}
-        <section className="space-y-4">
-          <div>
-            <h2 className="font-outfit text-xl font-bold text-slate-900 tracking-tight">
-              Explore Features
-            </h2>
-            <p className="text-sm text-[#5B6777] mt-0.5">
-              Select a feature to jump straight to it.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Feature 1: Voice & AI Assistance -> Opens Editor & focuses AI prompt */}
-            <button
-              type="button"
-              id="feature-card-voice-ai"
-              onClick={() => onStartCreateSet("set", "ai")}
-              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-5 flex flex-col justify-between gap-4 transition hover:-translate-y-0.5 hover:shadow-sm group"
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                    <Mic className="w-4 h-4" />
-                  </div>
-                  <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E66] transition-colors" />
-                </div>
-                <h3 className="font-semibold text-sm text-slate-900">
-                  Voice &amp; AI Assistance
-                </h3>
-                <p className="text-xs text-[#5B6777] leading-relaxed">
-                  Speak or type what you are selling in plain words and let AI
-                  fill in the items and prices.
-                </p>
-              </div>
-              <span className="text-xs font-semibold text-[#0D6E66]">
-                Try Voice &amp; AI →
+        {/* STEP 1: DIRECT 1-CLICK WORD TEMPLATE UPLOAD CARDS */}
+        <section className="rounded-3xl bg-white border border-[#DCE6EC] p-5 sm:p-7 space-y-5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#0D6E66] block">
+                Step 1
               </span>
-            </button>
-
-            {/* Feature 2: Separate Reference Sequences -> Opens Customer & Reference Numbers section */}
-            <button
-              type="button"
-              id="feature-card-serials"
-              onClick={() => onStartCreateSet("set", "customer")}
-              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-5 flex flex-col justify-between gap-4 transition hover:-translate-y-0.5 hover:shadow-sm group"
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                    <Link2 className="w-4 h-4" />
-                  </div>
-                  <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E66] transition-colors" />
-                </div>
-                <h3 className="font-semibold text-sm text-slate-900">
-                  Separate Reference Numbers
-                </h3>
-                <p className="text-xs text-[#5B6777] leading-relaxed">
-                  Independent QT-001, INV-001 and DC-001 sequences that
-                  increment only when each document is created.
-                </p>
-              </div>
-              <span className="text-xs font-semibold text-[#0D6E66]">
-                Manage Ref Numbers →
-              </span>
-            </button>
-
-            {/* Feature 3: 3 Linked Word Templates -> Navigates to Templates section */}
-            <button
-              type="button"
-              id="feature-card-templates"
-              onClick={() => onNavigate("templates")}
-              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-5 flex flex-col justify-between gap-4 transition hover:-translate-y-0.5 hover:shadow-sm group"
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                    <LayoutGrid className="w-4 h-4" />
-                  </div>
-                  <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E66] transition-colors" />
-                </div>
-                <h3 className="font-semibold text-sm text-slate-900">
-                  3 Linked Word Templates
-                </h3>
-                <p className="text-xs text-[#5B6777] leading-relaxed">
-                  Upload separate Word (.docx) templates for Quotation, Invoice
-                  and Delivery Challan per company.
-                </p>
-              </div>
-              <span className="text-xs font-semibold text-[#0D6E66]">
-                Upload Templates →
-              </span>
-            </button>
-
-            {/* Feature 4: PDF Download & WhatsApp -> Opens Complete Set Preview */}
-            <button
-              type="button"
-              id="feature-card-export"
-              onClick={() => onStartCreateSet("set", "preview")}
-              className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-5 flex flex-col justify-between gap-4 transition hover:-translate-y-0.5 hover:shadow-sm group"
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center">
-                    <Download className="w-4 h-4" />
-                  </div>
-                  <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E66] transition-colors" />
-                </div>
-                <h3 className="font-semibold text-sm text-slate-900">
-                  PDF &amp; WhatsApp Share
-                </h3>
-                <p className="text-xs text-[#5B6777] leading-relaxed">
-                  Download all 3 pages in one PDF file, print on A4 paper or
-                  send a summary on WhatsApp.
-                </p>
-              </div>
-              <span className="text-xs font-semibold text-[#0D6E66]">
-                Preview &amp; Export →
-              </span>
-            </button>
-          </div>
-        </section>
-
-        {/* 4. Recent Saved Sets (Only shown if the user has saved sets) */}
-        {savedDocs.length > 0 && (
-          <section className="space-y-4">
-            <div className="flex items-center justify-between">
               <h2 className="font-outfit text-lg font-bold text-slate-900">
-                Your Recent Sets
+                Your Word (.docx) Templates
               </h2>
+              <p className="text-xs text-[#5B6777] mt-0.5">
+                Upload 1, 2, or all 3 files. Even 1 uploaded Word file works right
+                away for Quotation, Invoice, and Delivery Challan.
+              </p>
+            </div>
+            {activeCompany.name && (
+              <span className="px-3 py-1 rounded-full bg-[#F4F7F8] border border-[#E4E9EE] text-xs font-semibold text-slate-700">
+                {activeCompany.name}
+              </span>
+            )}
+          </div>
+
+          {uploadError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800">
+              {uploadError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {SLOTS.map((slot) => {
+              const Icon = slot.icon;
+              const uploaded = getUploadedForSlot(slot.type);
+              const isUploading = uploadingSlot === slot.type;
+
+              return (
+                <div
+                  key={slot.type}
+                  className={`rounded-2xl p-4 border flex flex-col justify-between gap-4 transition ${
+                    uploaded
+                      ? "bg-[#F4FBF8] border-[#99DEC9]"
+                      : "bg-[#F8FAFB] border-[#E4E9EE]"
+                  }`}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                            uploaded
+                              ? "bg-[#0D6E66] text-white"
+                              : "bg-white border border-[#E4E9EE] text-[#0D6E66]"
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <h3 className="font-outfit font-bold text-sm text-slate-900">
+                          {slot.title}
+                        </h3>
+                      </div>
+
+                      {uploaded ? (
+                        <CheckCircle2 className="w-5 h-5 text-[#109E78] shrink-0" />
+                      ) : (
+                        <span className="font-mono text-[10.5px] font-semibold text-slate-400">
+                          {slot.refHint}
+                        </span>
+                      )}
+                    </div>
+
+                    {uploaded ? (
+                      <div className="rounded-xl bg-white border border-[#D4EFE6] px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold text-[#073B3A] truncate">
+                            {uploaded.importedMetadata?.sourceFileName ||
+                              uploaded.name}
+                          </p>
+                          <p className="text-[10.5px] text-[#0D6E66]">
+                            Ready to use
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTemplate(uploaded.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+                          title="Remove this template"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#5B6777] leading-relaxed">
+                        {slot.subtitle}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <label
+                      htmlFor={`quick-upload-${slot.type}`}
+                      className={`w-full py-2.5 px-3 rounded-xl font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition ${
+                        uploaded
+                          ? "bg-white hover:bg-[#EAF8F3] border border-[#C5EBE0] text-[#073B3A]"
+                          : "bg-[#0D6E66] hover:bg-[#095952] text-white shadow-2xs"
+                      }`}
+                    >
+                      <input
+                        id={`quick-upload-${slot.type}`}
+                        type="file"
+                        accept=".docx,.doc"
+                        disabled={isUploading}
+                        onChange={(e) => handleFilePick(e, slot.type)}
+                        className="hidden"
+                      />
+                      {isUploading ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Uploading...</span>
+                        </>
+                      ) : (
+                        <>
+                          <UploadCloud className="w-4 h-4" />
+                          <span>
+                            {uploaded ? "Change Word File" : "Upload Word File"}
+                          </span>
+                        </>
+                      )}
+                    </label>
+
+                    {uploaded && (
+                      <button
+                        type="button"
+                        onClick={() => onStartCreateSet(slot.type, "items")}
+                        className="w-full py-2 px-3 rounded-xl bg-[#073B3A] hover:bg-[#0B4F4E] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        <span>Use Now</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* STEP 2: CREATE DOCUMENTS (Prominent once at least 1 Word template is uploaded) */}
+        {hasAnyUploadedTemplate && (
+          <section className="rounded-3xl bg-[#073B3A] text-white p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5 shadow-sm">
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6EE7B7] block">
+                Step 2
+              </span>
+              <h2 className="font-outfit text-xl font-bold">
+                Start Creating Your Documents
+              </h2>
+              <p className="text-xs sm:text-sm text-teal-100/85 max-w-lg">
+                Type or speak your customer and items once. All 3 documents
+                (Quotation, Invoice, Delivery Challan) fill automatically on your
+                uploaded template.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                id="hero-create-set-btn"
+                onClick={() => onStartCreateSet("quotation", "items")}
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#109E78] hover:bg-[#0D8A68] text-white font-bold text-sm shadow-md transition"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Create Document</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* RECENT SAVED DOCUMENTS */}
+        {savedDocs.length > 0 && (
+          <section className="rounded-3xl bg-white border border-[#DCE6EC] p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#0D6E66]" />
+                <h2 className="font-outfit text-base font-bold text-slate-900">
+                  Recent Saved Documents
+                </h2>
+              </div>
               <button
                 type="button"
                 onClick={() => onNavigate("saved")}
@@ -345,34 +358,30 @@ export const HomeLandingView: React.FC<HomeLandingViewProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {savedDocs.slice(0, 4).map((sDoc) => (
+            <div className="divide-y divide-slate-100">
+              {savedDocs.slice(0, 4).map((d) => (
                 <button
-                  key={sDoc.id}
+                  key={d.id}
                   type="button"
-                  onClick={() => onLoadSavedDocument(sDoc, "set")}
-                  className="text-left rounded-2xl bg-white border border-[#E4E9EE] hover:border-[#0D6E66] p-4 flex items-center justify-between gap-4 transition"
+                  onClick={() => onLoadSavedDocument(d, "quotation")}
+                  className="w-full py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 px-2 rounded-xl transition"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-[#EAF8F3] text-[#073B3A] font-mono font-bold text-[11px]">
-                        #{sDoc.serialNumber}
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        {sDoc.issueDate}
-                      </span>
-                    </div>
-                    <p className="text-sm font-semibold text-slate-900 truncate">
-                      {sDoc.client.companyName || sDoc.client.name}
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm text-slate-900 truncate">
+                      {d.client.companyName ||
+                        d.client.name ||
+                        d.client.contactPerson ||
+                        "Untitled Customer"}
+                    </p>
+                    <p className="text-xs text-slate-500 font-mono">
+                      {d.quotationNo} • {d.invoiceNo} • {d.dcNo}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="font-mono font-bold text-sm text-slate-900">
-                      {formatCurrency(sDoc.grandTotal, sDoc.currency)}
+                    <p className="font-mono font-bold text-xs text-slate-900">
+                      {formatCurrency(d.grandTotal, d.currency)}
                     </p>
-                    <p className="text-[11px] text-[#0D6E66] font-semibold">
-                      Open Set →
-                    </p>
+                    <p className="text-[11px] text-slate-400">{d.issueDate}</p>
                   </div>
                 </button>
               ))}

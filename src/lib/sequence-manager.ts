@@ -74,7 +74,7 @@ export function parseReferenceSequenceForType(
   return 0;
 }
 
-function readRawStoredSequences(): ReferenceSequences {
+export function readRawStoredSequences(): ReferenceSequences {
   if (typeof window === "undefined") {
     return { quotation: 0, invoice: 0, dc: 0 };
   }
@@ -94,6 +94,22 @@ function readRawStoredSequences(): ReferenceSequences {
   return { quotation: 0, invoice: 0, dc: 0 };
 }
 
+export function setStoredSequencesFromCloud(seq: ReferenceSequences): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(
+      SEQUENCE_STORAGE_KEY,
+      JSON.stringify({
+        quotation: Math.max(0, Number(seq?.quotation) || 0),
+        invoice: Math.max(0, Number(seq?.invoice) || 0),
+        dc: Math.max(0, Number(seq?.dc) || 0),
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function writeStoredSequences(seq: ReferenceSequences): void {
   if (typeof window === "undefined") return;
   try {
@@ -101,6 +117,12 @@ function writeStoredSequences(seq: ReferenceSequences): void {
   } catch {
     // Ignore storage quota errors
   }
+  // Sync sequences to cloud so mobile & desktop stay aligned
+  fetch("/api/workspace", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sequences: seq }),
+  }).catch(() => {});
 }
 
 /**

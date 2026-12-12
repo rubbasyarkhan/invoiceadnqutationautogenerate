@@ -24,6 +24,8 @@ import {
   Truck,
   Printer,
   Share2,
+  UploadCloud,
+  Loader2,
 } from "lucide-react";
 
 interface DocumentPreviewProps {
@@ -35,6 +37,7 @@ interface DocumentPreviewProps {
   onChangePreviewMode: (mode: PreviewMode) => void;
   onPrint?: () => void;
   onOpenWhatsApp?: () => void;
+  onQuickUploadDocx?: (file: File, docType: DocumentType) => Promise<void>;
   isEditable?: boolean;
   onUpdateDocument?: (doc: InvoiceDocument) => void;
 }
@@ -48,14 +51,24 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   onChangePreviewMode,
   onPrint,
   onOpenWhatsApp,
+  onQuickUploadDocx,
   isEditable = true,
   onUpdateDocument,
 }) => {
-  const [zoom, setZoom] = useState<number>(0.76);
+  const [zoom, setZoom] = useState<number>(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 640) {
+      return 0.44;
+    }
+    return 0.76;
+  });
+  const [isUploading, setIsUploading] = useState(false);
 
   const completeSet = getCompleteDocumentSet(doc);
   const availableTemplates =
     templates && templates.length > 0 ? templates : [theme];
+  const hasAnyUploadedTemplate = availableTemplates.some((t) =>
+    Boolean(t.isCustomImported)
+  );
 
   const getThemeForType = (docType: DocumentType): TemplateTheme =>
     resolveTemplateForDocType(
@@ -304,60 +317,111 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
       </div>
 
       {/* Spacious A4 Canvas Viewport */}
-      <div className="flex-1 min-h-0 overflow-auto p-5 sm:p-7 print-visible-container">
-        <div
-          className="mx-auto print-visible-container"
-          style={{ width: `calc(210mm * ${zoom})` }}
-        >
-          <div
-            id="invoice-document-canvas"
-            className="transition-transform duration-200 origin-top-left"
-            style={{ transform: `scale(${zoom})`, width: "210mm" }}
-          >
-            {previewMode === "set" ? (
-              <div
-                id="complete-set-export-container"
-                className="space-y-10 print:space-y-0"
-              >
-                {setPages.map((entry) => (
-                  <div key={entry.type} className="space-y-2 print:space-y-0">
-                    <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span>{entry.label}</span>
-                        <span className="text-[11px] font-medium text-slate-400 truncate">
-                          •{" "}
-                          {entry.isUploadedDocx
-                            ? entry.templateName
-                            : "No template uploaded yet"}
-                        </span>
-                      </div>
-                      <span className="font-mono text-[#0D6E66] shrink-0">
-                        {entry.badge}
-                      </span>
-                    </div>
-                    {renderSingleDoc(entry.doc, isEditable)}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-2 print:space-y-0">
-                {activeSingleTheme && (
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
-                    <span className="truncate">
-                      {activeSingleTheme.isCustomImported
-                        ? `Template: ${activeSingleTheme.name}`
-                        : "No template uploaded yet"}
-                    </span>
-                    <span className="font-mono text-[#0D6E66] shrink-0">
-                      {activeSingleDoc.docNumber}
-                    </span>
-                  </div>
+      <div className="flex-1 min-h-0 overflow-auto p-4 sm:p-7 print-visible-container">
+        {!hasAnyUploadedTemplate ? (
+          <div className="max-w-md mx-auto my-10 rounded-3xl bg-white border border-[#DCE6EC] p-8 text-center space-y-5 shadow-sm no-print">
+            <div className="w-14 h-14 rounded-2xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center mx-auto">
+              <UploadCloud className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-outfit text-lg font-bold text-slate-900">
+                Upload Your Word (.docx) Template
+              </h3>
+              <p className="text-xs text-[#5B6777] leading-relaxed">
+                This app works directly on your own company&rsquo;s Word file.
+                Upload your Quotation, Invoice, or Delivery Challan (.docx) file
+                once — it will appear here and sync automatically to your phone.
+              </p>
+            </div>
+
+            {onQuickUploadDocx && (
+              <label className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold text-xs shadow-sm cursor-pointer transition">
+                <input
+                  type="file"
+                  accept=".docx,.doc"
+                  disabled={isUploading}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    setIsUploading(true);
+                    try {
+                      const targetType: DocumentType =
+                        previewMode === "set" ? "quotation" : previewMode;
+                      await onQuickUploadDocx(file, targetType);
+                    } finally {
+                      setIsUploading(false);
+                    }
+                  }}
+                  className="hidden"
+                />
+                {isUploading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Uploading Template...</span>
+                  </>
+                ) : (
+                  <>
+                    <UploadCloud className="w-4 h-4" />
+                    <span>Choose Word (.docx) File</span>
+                  </>
                 )}
-                {renderSingleDoc(activeSingleDoc, isEditable)}
-              </div>
+              </label>
             )}
           </div>
-        </div>
+        ) : (
+          <div
+            className="mx-auto print-visible-container"
+            style={{ width: `calc(210mm * ${zoom})` }}
+          >
+            <div
+              id="invoice-document-canvas"
+              className="transition-transform duration-200 origin-top-left"
+              style={{ transform: `scale(${zoom})`, width: "210mm" }}
+            >
+              {previewMode === "set" ? (
+                <div
+                  id="complete-set-export-container"
+                  className="space-y-10 print:space-y-0"
+                >
+                  {setPages.map((entry) => (
+                    <div key={entry.type} className="space-y-2 print:space-y-0">
+                      <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span>{entry.label}</span>
+                          <span className="text-[11px] font-medium text-slate-400 truncate">
+                            •{" "}
+                            {entry.isUploadedDocx
+                              ? entry.templateName
+                              : "Using uploaded template"}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[#0D6E66] shrink-0">
+                          {entry.badge}
+                        </span>
+                      </div>
+                      {renderSingleDoc(entry.doc, isEditable)}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-2 print:space-y-0">
+                  {activeSingleTheme && (
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
+                      <span className="truncate">
+                        {activeSingleTheme.name}
+                      </span>
+                      <span className="font-mono text-[#0D6E66] shrink-0">
+                        {activeSingleDoc.docNumber}
+                      </span>
+                    </div>
+                  )}
+                  {renderSingleDoc(activeSingleDoc, isEditable)}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Offscreen Complete Set Render Container for 1-click 3-page PDF export when viewing a single tab */}

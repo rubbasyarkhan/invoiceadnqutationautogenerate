@@ -1026,13 +1026,13 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                 </div>
                 <span className="font-outfit font-bold text-sm text-slate-900">
-                  4. Delivery &amp; Design Options
+                  4. Delivery &amp; Currency (Optional)
                 </span>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <span className="text-[11px] text-[#5B6777] font-medium max-w-[110px] truncate">
-                  {theme.isCustomImported ? theme.name : "Upload .docx"}
+                <span className="text-[11px] text-[#5B6777] font-medium">
+                  {doc.currency.code}
                 </span>
                 {openSection === "options" ? (
                   <ChevronDown className="w-4 h-4 text-slate-400" />
@@ -1047,7 +1047,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                 {/* Delivery Challan Dispatch Fields */}
                 <div className="space-y-2.5">
                   <span className="font-semibold text-slate-800 block">
-                    Delivery Challan Info (Optional)
+                    Delivery Challan Info
                   </span>
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
@@ -1091,121 +1091,28 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   </div>
                 </div>
 
-                {/* Template & Currency */}
-                <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        Uploaded Template
-                      </label>
-                      {templates.some((t) => t.isCustomImported) ? (
-                        <select
-                          value={theme.id}
-                          onChange={(e) => {
-                            const tpl = templates.find(
-                              (t) => t.id === e.target.value
-                            );
-                            if (tpl) {
-                              onUpdateTheme(tpl);
-                              const slot =
-                                tpl.targetDocType && tpl.targetDocType !== "all"
-                                  ? tpl.targetDocType
-                                  : undefined;
-                              updateDoc({
-                                templateId: tpl.id,
-                                templateIds: slot
-                                  ? {
-                                      ...(doc.templateIds || {}),
-                                      [slot]: tpl.id,
-                                    }
-                                  : doc.templateIds,
-                                themeColor: tpl.primaryColor,
-                              });
-                            }
-                          }}
-                          className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] font-medium text-slate-900"
-                        >
-                          {templates
-                            .filter((t) => t.isCustomImported)
-                            .map((tpl) => (
-                              <option key={tpl.id} value={tpl.id}>
-                                {tpl.name}
-                              </option>
-                            ))}
-                        </select>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onOpenTemplateImporter?.()}
-                          className="w-full px-3 py-2 rounded-xl bg-[#EAF8F3] hover:bg-[#D5F0E6] border border-[#C5EBE0] font-semibold text-[#073B3A] inline-flex items-center justify-center gap-1.5 transition"
-                        >
-                          <UploadCloud className="w-3.5 h-3.5 text-[#0D6E66]" />
-                          <span>Upload .docx</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        Currency
-                      </label>
-                      <select
-                        value={doc.currency.code}
-                        onChange={(e) => {
-                          const curr =
-                            DEFAULT_CURRENCIES[e.target.value] ||
-                            DEFAULT_CURRENCIES.PKR;
-                          updateDoc({ currency: curr });
-                        }}
-                        className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] font-medium text-slate-900"
-                      >
-                        <option value="PKR">PKR (Rs.)</option>
-                        <option value="USD">USD ($)</option>
-                        <option value="EUR">EUR (€)</option>
-                        <option value="AED">AED</option>
-                        <option value="SAR">SAR</option>
-                        <option value="GBP">GBP (£)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {onOpenTemplateImporter && (
-                    <button
-                      type="button"
-                      id="sidebar-upload-docx-btn"
-                      onClick={() => onOpenTemplateImporter()}
-                      className="w-full py-2 px-3 rounded-xl bg-[#EAF8F3] hover:bg-[#D7F3E9] border border-[#C5EBE0] text-[#073B3A] font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition"
-                    >
-                      <UploadCloud className="w-3.5 h-3.5 text-[#0D6E66]" />
-                      <span>Upload Word (.docx) Template</span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Accent Swatches */}
-                <div>
-                  <label className="block text-[#5B6777] mb-1.5">
-                    Brand Colour
+                {/* Currency */}
+                <div className="pt-3 border-t border-slate-100">
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Currency
                   </label>
-                  <div className="flex flex-wrap gap-2">
-                    {THEME_COLORS.map((c) => (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        onClick={() => {
-                          onUpdateTheme({ ...theme, primaryColor: c.hex });
-                          updateDoc({ themeColor: c.hex });
-                        }}
-                        className="w-6 h-6 rounded-full flex items-center justify-center transition hover:scale-110"
-                        style={{ backgroundColor: c.hex }}
-                        title={c.name}
-                      >
-                        {theme.primaryColor === c.hex && (
-                          <Check className="w-3.5 h-3.5 text-white" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
+                  <select
+                    value={doc.currency.code}
+                    onChange={(e) => {
+                      const curr =
+                        DEFAULT_CURRENCIES[e.target.value] ||
+                        DEFAULT_CURRENCIES.PKR;
+                      updateDoc({ currency: curr });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] font-medium text-slate-900"
+                  >
+                    <option value="PKR">PKR (Rs.)</option>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="AED">AED</option>
+                    <option value="SAR">SAR</option>
+                    <option value="GBP">GBP (£)</option>
+                  </select>
                 </div>
               </div>
             )}
