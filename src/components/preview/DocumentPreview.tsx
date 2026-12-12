@@ -382,21 +382,13 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
               {previewMode === "set" ? (
                 <div
                   id="complete-set-export-container"
-                  className="space-y-10 print:space-y-0"
+                  className="space-y-8 print:space-y-0"
                 >
                   {setPages.map((entry) => (
-                    <div key={entry.type} className="space-y-2 print:space-y-0">
-                      <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span>{entry.label}</span>
-                          <span className="text-[11px] font-medium text-slate-400 truncate">
-                            •{" "}
-                            {entry.isUploadedDocx
-                              ? entry.templateName
-                              : "Using uploaded template"}
-                          </span>
-                        </div>
-                        <span className="font-mono text-[#0D6E66] shrink-0">
+                    <div key={entry.type} className="space-y-1.5 print:space-y-0">
+                      <div className="flex items-center justify-between px-1 text-[11px] font-semibold text-slate-500 no-print">
+                        <span>{entry.label}</span>
+                        <span className="font-mono text-[#0D6E66]">
                           {entry.badge}
                         </span>
                       </div>
@@ -405,17 +397,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="space-y-2 print:space-y-0">
-                  {activeSingleTheme && (
-                    <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-lg bg-white border border-[#DCE4EC] text-xs font-semibold text-slate-700 shadow-2xs no-print">
-                      <span className="truncate">
-                        {activeSingleTheme.name}
-                      </span>
-                      <span className="font-mono text-[#0D6E66] shrink-0">
-                        {activeSingleDoc.docNumber}
-                      </span>
-                    </div>
-                  )}
+                <div className="print:space-y-0">
                   {renderSingleDoc(activeSingleDoc, isEditable)}
                 </div>
               )}
