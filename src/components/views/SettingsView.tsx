@@ -73,8 +73,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, []);
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="max-w-4xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+    <div className="flex-1 overflow-y-auto overflow-x-hidden">
+      <div className="max-w-4xl mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 lg:pb-10 space-y-5 sm:space-y-6">
         {/* Header */}
         <div>
           <h1 className="font-outfit text-2xl font-bold text-slate-900 tracking-tight">

@@ -15,6 +15,7 @@ import {
   Plus,
   ChevronDown,
   ChevronRight,
+  ArrowRight,
 } from "lucide-react";
 
 export type AccordionSection = "customer" | "items" | "tax" | "options";
@@ -27,6 +28,7 @@ interface EditorSidebarProps {
   onUpdateTheme: (theme: TemplateTheme) => void;
   onOpenTemplateImporter?: (docType?: DocumentType) => void;
   onClearData?: () => void;
+  onOpenPreview?: () => void;
   onGenerateAI: (prompt: string) => Promise<void>;
   isGeneratingAI: boolean;
   initialSection?: AccordionSection;
@@ -38,6 +40,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   theme,
   onUpdateDocument,
   onClearData,
+  onOpenPreview,
   onGenerateAI,
   isGeneratingAI,
   aiFocusTrigger = 0,
@@ -104,8 +107,8 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#F6F8F9] border-r border-[#E4E9EE] overflow-y-auto">
-      <div className="p-4 space-y-4">
+    <div className="flex flex-col h-full bg-[#F6F8F9] border-r border-[#E4E9EE] overflow-y-auto overflow-x-hidden">
+      <div className="p-3.5 sm:p-4 pb-24 lg:pb-6 space-y-4">
         {/* 1. Compact AI / Voice Bar */}
         <AIPromptBox
           onGenerate={onGenerateAI}
@@ -150,7 +153,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   })
                 }
                 placeholder="e.g. Hanif Textile"
-                className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-slate-900 font-medium focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 font-medium focus:outline-none focus:bg-white focus:border-[#0D6E66]"
               />
             </div>
 
@@ -170,12 +173,12 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   })
                 }
                 placeholder="e.g. Mr. Aftab Sab"
-                className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
               />
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <button
               type="button"
               onClick={() => setShowMoreCustomer((p) => !p)}
@@ -200,7 +203,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
 
           {showMoreCustomer && (
             <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">
                     Designation / Title
@@ -214,7 +217,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                       })
                     }
                     placeholder="e.g. Electrical Manager"
-                    className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
                   />
                 </div>
                 <div>
@@ -225,7 +228,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                     type="date"
                     value={doc.issueDate}
                     onChange={(e) => updateDoc({ issueDate: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
                   />
                 </div>
               </div>
@@ -248,7 +251,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                         ),
                       })
                     }
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] font-mono font-bold text-slate-900"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900"
                   />
                 </div>
                 <div>
@@ -268,7 +271,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                         ),
                       })
                     }
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] font-mono font-bold text-slate-900"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900"
                   />
                 </div>
                 <div>
@@ -288,7 +291,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                         ),
                       })
                     }
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] font-mono font-bold text-slate-900"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900"
                   />
                 </div>
               </div>
@@ -324,16 +327,16 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                       handleUpdateItem(idx, { description: e.target.value })
                     }
                     placeholder="Item description..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-[#E4E9EE] text-slate-900 font-medium focus:outline-none focus:border-[#0D6E66]"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-[#E4E9EE] text-base sm:text-xs text-slate-900 font-medium focus:outline-none focus:border-[#0D6E66]"
                   />
                   {doc.items.length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleRemoveItem(idx)}
-                      className="p-1 text-slate-400 hover:text-rose-600 transition shrink-0"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 transition shrink-0"
                       title="Remove item"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     </button>
                   )}
                 </div>
@@ -353,7 +356,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                           quantity: parseFloat(e.target.value) || 0,
                         })
                       }
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#E4E9EE] font-mono font-semibold text-slate-900 focus:outline-none focus:border-[#0D6E66]"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#E4E9EE] text-base sm:text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-[#0D6E66]"
                     />
                   </div>
                   <div>
@@ -370,11 +373,11 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                           unitPrice: parseFloat(e.target.value) || 0,
                         })
                       }
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#E4E9EE] font-mono font-semibold text-slate-900 focus:outline-none focus:border-[#0D6E66]"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#E4E9EE] text-base sm:text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-[#0D6E66]"
                     />
                   </div>
                   <div className="text-right pt-3.5">
-                    <span className="font-mono font-bold text-slate-800">
+                    <span className="font-mono font-bold text-xs text-slate-800">
                       {formatCurrency(item.total, doc.currency)}
                     </span>
                   </div>
@@ -431,7 +434,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                         overallDiscountValue: parseFloat(e.target.value) || 0,
                       })
                     }
-                    className="w-full px-3 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] font-mono"
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono"
                   />
                 </div>
                 <div>
@@ -446,7 +449,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                         DEFAULT_CURRENCIES.PKR;
                       updateDoc({ currency: curr });
                     }}
-                    className="w-full px-3 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] font-semibold"
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-semibold"
                   >
                     <option value="PKR">PKR (Rs.)</option>
                     <option value="USD">USD ($)</option>
@@ -482,7 +485,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                         next[tIdx] = { ...next[tIdx], name: e.target.value };
                         updateDoc({ taxes: next });
                       }}
-                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE]"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs"
                     />
                     <input
                       type="number"
@@ -498,7 +501,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                         };
                         updateDoc({ taxes: next });
                       }}
-                      className="w-16 px-2 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] font-mono text-right"
+                      className="w-16 px-2 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono text-right"
                     />
                     <span className="text-slate-400">%</span>
                     <button
@@ -528,12 +531,24 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                     updateDoc({ notes: e.target.value, dcNotes: e.target.value })
                   }
                   placeholder="Optional note on document..."
-                  className="w-full px-3 py-2 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] resize-none"
+                  className="w-full px-3 py-2 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs resize-none"
                 />
               </div>
             </div>
           )}
         </div>
+
+        {/* Mobile-Only Next Step CTA to Jump Straight to Preview */}
+        {onOpenPreview && (
+          <button
+            type="button"
+            onClick={onOpenPreview}
+            className="lg:hidden w-full py-3.5 px-4 rounded-2xl bg-[#0D6E66] hover:bg-[#095952] text-white font-bold text-sm shadow-md inline-flex items-center justify-center gap-2 transition"
+          >
+            <span>View Document &amp; Download PDF</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        )}
       </div>
     </div>
   );

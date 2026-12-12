@@ -68,7 +68,7 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
           placeholder='e.g. "Hanif Textile: 2 Motors at 18,500 and 4 Coils at 4,200"'
           rows={2}
           disabled={isGenerating}
-          className="flex-1 bg-white rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 resize-none border border-[#C5EBE0] focus:outline-none focus:border-[#0D6E66]"
+          className="flex-1 bg-white rounded-xl px-3 py-2 text-base sm:text-xs text-slate-900 placeholder-slate-400 resize-none border border-[#C5EBE0] focus:outline-none focus:border-[#0D6E66]"
         />
 
         <button

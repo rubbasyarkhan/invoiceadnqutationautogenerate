@@ -41,8 +41,8 @@ export const SavedSetsView: React.FC<SavedSetsViewProps> = ({
   });
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+    <div className="flex-1 overflow-y-auto overflow-x-hidden">
+      <div className="max-w-5xl mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 lg:pb-10 space-y-5 sm:space-y-6">
         {/* Page Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -73,7 +73,7 @@ export const SavedSetsView: React.FC<SavedSetsViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by serial #, QT / INV / DC number, buyer name or company..."
-            className="w-full pl-10 pr-4 py-3 rounded-2xl bg-white border border-[#E4E9EE] text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0D6E66] transition"
+            className="w-full pl-10 pr-4 py-3 rounded-2xl bg-white border border-[#E4E9EE] text-base sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0D6E66] transition"
           />
         </div>
 

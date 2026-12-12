@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   CompanyProfile,
   DocumentType,
@@ -42,6 +42,8 @@ interface DocumentPreviewProps {
   onUpdateDocument?: (doc: InvoiceDocument) => void;
 }
 
+const A4_WIDTH_PX = 794;
+
 export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   document: doc,
   theme,
@@ -55,13 +57,39 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   isEditable = true,
   onUpdateDocument,
 }) => {
-  const [zoom, setZoom] = useState<number>(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 640) {
-      return 0.44;
-    }
-    return 0.76;
-  });
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [fitZoom, setFitZoom] = useState<number>(0.76);
+  const [manualZoom, setManualZoom] = useState<number | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+
+  const zoom = manualZoom ?? fitZoom;
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const computeFit = (width: number) => {
+      if (width <= 0) return;
+      const horizontalPadding = width < 640 ? 20 : 48;
+      const computed = Math.min(
+        0.82,
+        Math.max(0.32, (width - horizontalPadding) / A4_WIDTH_PX)
+      );
+      setFitZoom(Number(computed.toFixed(2)));
+    };
+
+    computeFit(el.clientWidth);
+
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          computeFit(entry.contentRect.width);
+        }
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, []);
 
   const completeSet = getCompleteDocumentSet(doc);
   const availableTemplates =
@@ -187,36 +215,22 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
       className="flex flex-col h-full min-h-0 bg-[#EEF2F5] overflow-hidden print-visible-container"
     >
       {/* Clean Preview Bar: Document Tabs on Left, Share/Print/Zoom on Right */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-[#E4E9EE] bg-white select-none shrink-0 no-print">
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2 border-b border-[#E4E9EE] bg-white select-none shrink-0 overflow-x-auto no-print">
         {/* Document Switcher Pills */}
-        <div className="flex items-center bg-[#F4F7F8] p-1 rounded-xl border border-[#E4E9EE] text-xs gap-1">
-          <button
-            type="button"
-            id="preview-tab-set"
-            onClick={() => onChangePreviewMode("set")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
-              previewMode === "set"
-                ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
-                : "text-[#5B6777] hover:text-slate-900 font-medium"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>All 3</span>
-          </button>
-
+        <div className="flex items-center bg-[#F4F7F8] p-1 rounded-xl border border-[#E4E9EE] text-xs gap-1 shrink-0">
           <button
             type="button"
             id="preview-tab-quotation"
             onClick={() => onChangePreviewMode("quotation")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
               previewMode === "quotation"
                 ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
                 : "text-[#5B6777] hover:text-slate-900 font-medium"
             }`}
           >
-            <FileText className="w-3.5 h-3.5" />
+            <FileText className="w-3.5 h-3.5 hidden sm:block" />
             <span>Quotation</span>
-            <span className="font-mono text-[10.5px] opacity-80">
+            <span className="hidden md:inline font-mono text-[10.5px] opacity-80">
               {completeSet.quotation.quotationNo}
             </span>
           </button>
@@ -225,15 +239,15 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             type="button"
             id="preview-tab-invoice"
             onClick={() => onChangePreviewMode("invoice")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
               previewMode === "invoice"
                 ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
                 : "text-[#5B6777] hover:text-slate-900 font-medium"
             }`}
           >
-            <Receipt className="w-3.5 h-3.5" />
+            <Receipt className="w-3.5 h-3.5 hidden sm:block" />
             <span>Invoice</span>
-            <span className="font-mono text-[10.5px] opacity-80">
+            <span className="hidden md:inline font-mono text-[10.5px] opacity-80">
               {completeSet.invoice.invoiceNo}
             </span>
           </button>
@@ -242,22 +256,36 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             type="button"
             id="preview-tab-dc"
             onClick={() => onChangePreviewMode("dc")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
               previewMode === "dc"
                 ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
                 : "text-[#5B6777] hover:text-slate-900 font-medium"
             }`}
           >
-            <Truck className="w-3.5 h-3.5" />
+            <Truck className="w-3.5 h-3.5 hidden sm:block" />
             <span>Challan</span>
-            <span className="font-mono text-[10.5px] opacity-80">
+            <span className="hidden md:inline font-mono text-[10.5px] opacity-80">
               {completeSet.dc.dcNo}
             </span>
+          </button>
+
+          <button
+            type="button"
+            id="preview-tab-set"
+            onClick={() => onChangePreviewMode("set")}
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
+              previewMode === "set"
+                ? "bg-[#073B3A] text-white font-semibold shadow-2xs"
+                : "text-[#5B6777] hover:text-slate-900 font-medium"
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 hidden sm:block" />
+            <span>All 3</span>
           </button>
         </div>
 
         {/* Contextual Preview Tools: WhatsApp, Print & Zoom */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {onOpenWhatsApp && (
             <button
               type="button"
@@ -283,11 +311,11 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             </button>
           )}
 
-          <div className="flex items-center bg-[#F4F7F8] rounded-xl px-1 py-0.5 border border-[#E4E9EE] text-xs">
+          <div className="hidden sm:flex items-center bg-[#F4F7F8] rounded-xl px-1 py-0.5 border border-[#E4E9EE] text-xs">
             <button
               type="button"
               onClick={() =>
-                setZoom((prev) => Math.max(0.55, +(prev - 0.08).toFixed(2)))
+                setManualZoom(Math.max(0.3, +(zoom - 0.08).toFixed(2)))
               }
               className="p-1 hover:bg-white rounded-lg text-slate-600 hover:text-slate-900 transition"
               title="Zoom Out"
@@ -296,16 +324,16 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setZoom(0.76)}
+              onClick={() => setManualZoom(null)}
               className="px-1.5 font-mono font-semibold text-[11px] text-slate-700 hover:text-[#0D6E66]"
-              title="Reset Fit Zoom"
+              title="Reset Auto Fit"
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
               onClick={() =>
-                setZoom((prev) => Math.min(1.25, +(prev + 0.08).toFixed(2)))
+                setManualZoom(Math.min(1.25, +(zoom + 0.08).toFixed(2)))
               }
               className="p-1 hover:bg-white rounded-lg text-slate-600 hover:text-slate-900 transition"
               title="Zoom In"
@@ -317,7 +345,10 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
       </div>
 
       {/* Spacious A4 Canvas Viewport */}
-      <div className="flex-1 min-h-0 overflow-auto p-4 sm:p-7 print-visible-container">
+      <div
+        ref={viewportRef}
+        className="flex-1 min-h-0 overflow-auto px-2.5 py-4 sm:p-6 pb-24 lg:pb-8 print-visible-container"
+      >
         {!hasAnyUploadedTemplate ? (
           <div className="max-w-md mx-auto my-10 rounded-3xl bg-white border border-[#DCE6EC] p-8 text-center space-y-5 shadow-sm no-print">
             <div className="w-14 h-14 rounded-2xl bg-[#EAF8F3] text-[#0D6E66] flex items-center justify-center mx-auto">

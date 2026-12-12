@@ -222,6 +222,52 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </aside>
         </div>
       )}
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E9EE] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-4 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] no-print"
+      >
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeSection === item.id;
+          const shortLabel =
+            item.id === "home"
+              ? "Home"
+              : item.id === "editor"
+              ? "Create"
+              : item.id === "saved"
+              ? "Saved"
+              : "Settings";
+
+          return (
+            <button
+              key={`mobile-${item.id}`}
+              type="button"
+              onClick={() => handleSelect(item.id)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition ${
+                isActive
+                  ? "bg-[#EAF8F3] text-[#073B3A] font-bold"
+                  : "text-slate-500 hover:text-slate-800 font-medium"
+              }`}
+            >
+              <div className="relative">
+                <Icon
+                  className={`w-5 h-5 ${
+                    isActive ? "text-[#0D6E66]" : "text-slate-500"
+                  }`}
+                />
+                {item.showCount && savedCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0D6E66] text-white text-[9.5px] font-mono font-bold flex items-center justify-center">
+                    {savedCount > 99 ? "99+" : savedCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10.5px] leading-tight">{shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
     </>
   );
 };

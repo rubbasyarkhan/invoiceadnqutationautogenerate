@@ -129,8 +129,8 @@ export const HomeLandingView: React.FC<HomeLandingViewProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-9 space-y-6">
+    <div className="flex-1 overflow-y-auto overflow-x-hidden">
+      <div className="max-w-4xl mx-auto px-4 sm:px-8 pt-5 sm:pt-9 pb-24 lg:pb-10 space-y-5 sm:space-y-6">
         {/* Clean Header + Cloud Sync Status */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
