@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Sparkles, Loader2, ArrowRight } from "lucide-react";
+import { Sparkles, Loader2, ArrowRight, Volume2, AlertCircle } from "lucide-react";
 import { VoiceRecorder } from "./VoiceRecorder";
 
 interface AIPromptBoxProps {
@@ -16,6 +16,11 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
   autoFocusTrigger = 0,
 }) => {
   const [promptText, setPromptText] = useState("");
+  const [voiceStatus, setVoiceStatus] = useState<{
+    isListening: boolean;
+    message?: string;
+    isError?: boolean;
+  }>({ isListening: false });
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -51,9 +56,33 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
             setPromptText(finalText);
             runPrompt(finalText);
           }}
+          onStatusChange={(st) => {
+            setVoiceStatus(st);
+            if (st.isError && textareaRef.current) {
+              textareaRef.current.focus();
+            }
+          }}
           isProcessing={isGenerating}
         />
       </div>
+
+      {/* Live Voice Status / Guidance Banner */}
+      {voiceStatus.message && (
+        <div
+          className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-start gap-2 ${
+            voiceStatus.isError
+              ? "bg-amber-50 border-amber-200 text-amber-900"
+              : "bg-white border-[#99DEC9] text-[#073B3A]"
+          }`}
+        >
+          {voiceStatus.isError ? (
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          ) : (
+            <Volume2 className="w-4 h-4 text-[#109E78] shrink-0 mt-0.5 animate-pulse" />
+          )}
+          <span className="leading-snug">{voiceStatus.message}</span>
+        </div>
+      )}
 
       <div className="flex items-end gap-2">
         <textarea
