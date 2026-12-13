@@ -1327,9 +1327,49 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                 ))}
               </div>
             )}
-            {resolved && (
-              <span className="whitespace-pre-wrap break-words">{resolved}</span>
-            )}
+            {resolved && (() => {
+              const fieldPairMatch = p.text.match(
+                /^([^:]+:)\s*(\{\{(?:FIELD_([a-z0-9_]+)|PROJECT|CLIENT_[A-Z_]+|DOC_NO|DATE)\}\})$/i
+              );
+              const isDarkBg = Boolean(p.bgColor && isDarkHex(p.bgColor));
+              if (fieldPairMatch && !isDarkBg) {
+                const rawLabel = fieldPairMatch[1];
+                const resolvedValue = resolveVisualText(fieldPairMatch[2]);
+                const fieldKey = (fieldPairMatch[3] || "").toLowerCase();
+                const isProjectField =
+                  fieldKey === "project" || /^project\s*:$/i.test(rawLabel.trim());
+
+                if (isProjectField) {
+                  return (
+                    <div className="space-y-0.5">
+                      <div>{rawLabel}</div>
+                      {resolvedValue && (
+                        <div
+                          className="whitespace-pre-wrap break-words font-bold"
+                          style={{ color: "#0F172A", fontSize: "10.5pt" }}
+                        >
+                          {resolvedValue}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <span className="whitespace-pre-wrap break-words">
+                    <span>{rawLabel} </span>
+                    <span style={{ color: "#0F172A", fontWeight: 600 }}>
+                      {resolvedValue}
+                    </span>
+                  </span>
+                );
+              }
+              return (
+                <span className="whitespace-pre-wrap break-words">
+                  {resolved}
+                </span>
+              );
+            })()}
           </>
         )}
       </div>
