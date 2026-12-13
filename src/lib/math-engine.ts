@@ -279,6 +279,9 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
     notes: doc.notes ?? "",
     dcNotes: doc.dcNotes ?? "",
     termsAndConditions: doc.termsAndConditions ?? [],
+    customFieldValues: doc.customFieldValues
+      ? { ...doc.customFieldValues }
+      : {},
     status: doc.status || "draft",
     isCompleteSet: true,
     createdAt: doc.createdAt || Date.now(),
