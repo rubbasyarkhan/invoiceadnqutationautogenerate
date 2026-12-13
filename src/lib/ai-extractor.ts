@@ -87,7 +87,7 @@ function parseItemFromSegment(rawSegment: string): ParsedItemCandidate | null {
   // Pattern 1: "<qty> [unit] [of] <desc> (at|@|for|rate|price|cost|=|-) <price>"
   const p1 = seg.match(
     new RegExp(
-      `^(\\d+(?:\\.\\d+)?)\\s*(?:x\\s*)?(${UNIT_PATTERN})?\\s*(?:of\\s+)?(.+?)\\s*(?:at|@|for|rate|price|cost|=|-)\\s*${priceToken}$`,
+      `^(\\d+(?:\\.\\d+)?)\\s*(?:x\\s*)?(?:(${UNIT_PATTERN})\\b)?\\s*(?:of\\s+)?(.+?)\\s*(?:at|@|for|rate|price|cost|=|-)\\s*${priceToken}$`,
       "i"
     )
   );
@@ -105,7 +105,7 @@ function parseItemFromSegment(rawSegment: string): ParsedItemCandidate | null {
   // e.g. "2 Motors 18500", "5 pcs Copper Cable 1200"
   const p2 = seg.match(
     new RegExp(
-      `^(\\d+(?:\\.\\d+)?)\\s*(?:x\\s*)?(${UNIT_PATTERN})?\\s*(?:of\\s+)?([A-Za-z][A-Za-z0-9\\s\\-_"/'().&]+?)\\s+${priceToken}$`,
+      `^(\\d+(?:\\.\\d+)?)\\s*(?:x\\s*)?(?:(${UNIT_PATTERN})\\b)?\\s*(?:of\\s+)?([A-Za-z][A-Za-z0-9\\s\\-_"/'().&]+?)\\s+${priceToken}$`,
       "i"
     )
   );
@@ -123,7 +123,7 @@ function parseItemFromSegment(rawSegment: string): ParsedItemCandidate | null {
   // e.g. "Motors 2 pcs 18500", "AC Motor x 2 = 18500"
   const p3 = seg.match(
     new RegExp(
-      `^([A-Za-z][A-Za-z0-9\\s\\-_"/'().&]+?)\\s+(?:x\\s*)?(\\d+(?:\\.\\d+)?)\\s*(${UNIT_PATTERN})?\\s*(?:at|@|for|rate|price|=|-)?\\s*${priceToken}$`,
+      `^([A-Za-z][A-Za-z0-9\\s\\-_"/'().&]+?)\\s+(?:x\\s*)?(\\d+(?:\\.\\d+)?)\\s*(?:(${UNIT_PATTERN})\\b)?\\s*(?:at|@|for|rate|price|=|-)?\\s*${priceToken}$`,
       "i"
     )
   );
