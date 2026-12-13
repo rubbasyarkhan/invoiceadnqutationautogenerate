@@ -132,6 +132,67 @@ async function optimizeTemplateForCloud(
     );
   }
 
+  const compressVisualBlocks = async (
+    blocks: NonNullable<typeof bp.exactPreBlocks>
+  ) => {
+    return Promise.all(
+      blocks.map(async (blk) => {
+        if (blk.kind === "p") {
+          if (!blk.p.images?.length) return blk;
+          return {
+            ...blk,
+            p: {
+              ...blk.p,
+              images: await Promise.all(
+                blk.p.images.map(async (img) => ({
+                  ...img,
+                  dataUrl:
+                    (await compressOnce(img.dataUrl, 1400, 900)) || img.dataUrl,
+                }))
+              ),
+            },
+          };
+        }
+        return {
+          ...blk,
+          rows: await Promise.all(
+            blk.rows.map(async (row) => ({
+              ...row,
+              cells: await Promise.all(
+                row.cells.map(async (cell) => ({
+                  ...cell,
+                  paragraphs: await Promise.all(
+                    cell.paragraphs.map(async (cp) => {
+                      if (!cp.images?.length) return cp;
+                      return {
+                        ...cp,
+                        images: await Promise.all(
+                          cp.images.map(async (img) => ({
+                            ...img,
+                            dataUrl:
+                              (await compressOnce(img.dataUrl, 1400, 900)) ||
+                              img.dataUrl,
+                          }))
+                        ),
+                      };
+                    })
+                  ),
+                }))
+              ),
+            }))
+          ),
+        };
+      })
+    );
+  };
+
+  if (Array.isArray(bp.exactPreBlocks) && bp.exactPreBlocks.length > 0) {
+    bp.exactPreBlocks = await compressVisualBlocks(bp.exactPreBlocks);
+  }
+  if (Array.isArray(bp.exactPostBlocks) && bp.exactPostBlocks.length > 0) {
+    bp.exactPostBlocks = await compressVisualBlocks(bp.exactPostBlocks);
+  }
+
   return {
     ...sanitized,
     docxBlueprint: bp,

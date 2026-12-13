@@ -67,6 +67,57 @@ export interface DocxRichParagraph {
   recipientField?: "att" | "role" | "company" | "extra";
 }
 
+export interface DocxVisualParagraph {
+  id: string;
+  text: string;
+  align?: "left" | "center" | "right";
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  fontSizePt?: number;
+  textColor?: string;
+  bgColor?: string;
+  indentPx?: number;
+  hasBorder?: boolean;
+  hasBottomBorder?: boolean;
+  images?: DocxEmbeddedImage[];
+}
+
+export interface DocxVisualCell {
+  colSpan?: number;
+  widthPercent?: number;
+  align?: "left" | "center" | "right";
+  bgColor?: string;
+  hasBorders?: boolean;
+  paragraphs: DocxVisualParagraph[];
+}
+
+export interface DocxVisualRow {
+  cells: DocxVisualCell[];
+}
+
+export type DocxVisualBlock =
+  | {
+      kind: "p";
+      p: DocxVisualParagraph;
+    }
+  | {
+      kind: "tbl";
+      id: string;
+      borderStyle: "full-grid" | "horizontal" | "minimal";
+      hasOuterFrame: boolean;
+      hasInsideH: boolean;
+      hasInsideV: boolean;
+      borderColor?: string;
+      rows: DocxVisualRow[];
+    };
+
+export interface DocxTemplateField {
+  key: string;
+  label: string;
+  defaultValue?: string;
+}
+
 export interface ImportedDocxBlueprint {
   headingTitle: string;
   headerLayout: "center" | "split" | "banner" | "image-letterhead";
@@ -81,6 +132,11 @@ export interface ImportedDocxBlueprint {
   hasPreMetaTable?: boolean;
   preTableParagraphs?: DocxRichParagraph[];
   postTableParagraphs?: DocxRichParagraph[];
+
+  // Full-fidelity Word visual blocks (tables, colors, borders, logos & live field tokens)
+  exactPreBlocks?: DocxVisualBlock[];
+  exactPostBlocks?: DocxVisualBlock[];
+  detectedTemplateFields?: DocxTemplateField[];
 
   metaLayout: "boxed-table" | "two-column" | "att-block";
   buyerHeadingLabel: string;

@@ -5,6 +5,8 @@ import {
   DocxEmbeddedImage,
   DocxRichParagraph,
   DocxTableColumn,
+  DocxVisualBlock,
+  DocxVisualParagraph,
   ImportedDocxBlueprint,
   InvoiceDocument,
   TemplateTheme,
@@ -1087,6 +1089,170 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
     );
   };
 
+  const activeDocNumber = isDC
+    ? doc.dcNo || doc.docNumber
+    : isInvoice
+    ? doc.invoiceNo || doc.docNumber
+    : doc.quotationNo || doc.docNumber;
+
+  const resolveVisualText = (raw: string): string => {
+    if (!raw) return "";
+    const defaultsByKey = new Map<string, string>();
+    for (const f of bp.detectedTemplateFields || []) {
+      if (f.defaultValue) defaultsByKey.set(f.key, f.defaultValue);
+    }
+
+    return raw
+      .replace(/\{\{DOC_TITLE\}\}/g, displayHeading)
+      .replace(/\{\{DOC_NO\}\}/g, activeDocNumber || "")
+      .replace(/\{\{DATE\}\}/g, doc.issueDate || "")
+      .replace(
+        /\{\{CLIENT_COMPANY\}\}/g,
+        doc.client.companyName || doc.client.name || ""
+      )
+      .replace(/\{\{CLIENT_ATT\}\}/g, doc.client.contactPerson || "")
+      .replace(/\{\{CLIENT_DESIGNATION\}\}/g, doc.client.designation || "")
+      .replace(/\{\{PROJECT\}\}/g, doc.referenceNo || "")
+      .replace(/\{\{FIELD_([a-z0-9_]+)\}\}/g, (_, key: string) => {
+        const val = doc.customFieldValues?.[key];
+        if (val !== undefined && val !== "") return val;
+        return defaultsByKey.get(key) || "";
+      });
+  };
+
+  const renderVisualParagraph = (p: DocxVisualParagraph, insideCell = false) => {
+    const resolved = resolveVisualText(p.text);
+    const hasImgs = Boolean(p.images && p.images.length > 0);
+    if (!resolved && !hasImgs && !p.hasBottomBorder && !p.bgColor) return null;
+
+    const alignClass =
+      p.align === "center"
+        ? "text-center"
+        : p.align === "right"
+        ? "text-right"
+        : "text-left";
+
+    return (
+      <div
+        key={p.id}
+        className={`${alignClass} ${insideCell ? "leading-snug" : "my-1 leading-snug"}`}
+        style={{
+          fontWeight: p.bold ? 700 : 400,
+          fontStyle: p.italic ? "italic" : undefined,
+          textDecoration: p.underline ? "underline" : undefined,
+          fontSize: p.fontSizePt ? `${p.fontSizePt}pt` : "10pt",
+          color: p.textColor || "#0F172A",
+          backgroundColor: p.bgColor || undefined,
+          padding: p.bgColor ? "4px 8px" : undefined,
+          paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
+          borderBottom: p.hasBottomBorder
+            ? `1.5px solid ${p.textColor || borderColor}`
+            : undefined,
+          border: p.hasBorder ? `1px solid ${borderColor}` : undefined,
+        }}
+      >
+        {hasImgs && (
+          <div
+            className={`flex flex-wrap items-center gap-2 ${
+              p.align === "center"
+                ? "justify-center"
+                : p.align === "right"
+                ? "justify-end"
+                : "justify-start"
+            } ${resolved ? "mb-1" : ""}`}
+          >
+            {p.images!.map((img, i) => (
+              <img
+                key={i}
+                src={img.dataUrl}
+                alt="Template graphic"
+                className="object-contain"
+                style={{
+                  maxWidth: img.widthPx
+                    ? `${Math.min(img.widthPx, 680)}px`
+                    : img.isBanner
+                    ? "100%"
+                    : "140px",
+                  maxHeight: img.heightPx
+                    ? `${Math.min(img.heightPx, 180)}px`
+                    : img.isBanner
+                    ? "160px"
+                    : "72px",
+                  width: img.isBanner ? "100%" : "auto",
+                  height: "auto",
+                }}
+              />
+            ))}
+          </div>
+        )}
+        {resolved && (
+          <span className="whitespace-pre-wrap break-words">{resolved}</span>
+        )}
+      </div>
+    );
+  };
+
+  const renderExactVisualBlock = (blk: DocxVisualBlock) => {
+    if (blk.kind === "p") {
+      return renderVisualParagraph(blk.p, false);
+    }
+
+    const tblBorderCol = blk.borderColor || "#CBD5E1";
+    const outerBorder = blk.hasOuterFrame
+      ? `1px solid ${tblBorderCol}`
+      : undefined;
+
+    return (
+      <table
+        key={blk.id}
+        className="w-full border-collapse my-2"
+        style={{
+          border: outerBorder,
+          tableLayout: "fixed",
+        }}
+      >
+        <tbody>
+          {blk.rows.map((row, rIdx) => (
+            <tr key={rIdx}>
+              {row.cells.map((cell, cIdx) => {
+                const showCellBorder =
+                  cell.hasBorders ||
+                  blk.borderStyle === "full-grid" ||
+                  blk.hasInsideH ||
+                  blk.hasInsideV;
+
+                return (
+                  <td
+                    key={cIdx}
+                    colSpan={cell.colSpan}
+                    className="align-top px-2.5 py-1.5"
+                    style={{
+                      width: cell.widthPercent
+                        ? `${cell.widthPercent}%`
+                        : undefined,
+                      backgroundColor: cell.bgColor || undefined,
+                      textAlign: cell.align || "left",
+                      border: showCellBorder
+                        ? `1px solid ${tblBorderCol}`
+                        : undefined,
+                    }}
+                  >
+                    {cell.paragraphs.map((cp) => renderVisualParagraph(cp, true))}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  };
+
+  const useExactVisualBlocks =
+    !bp.preserveExactFlow &&
+    Array.isArray(bp.exactPreBlocks) &&
+    bp.exactPreBlocks.length > 0;
+
   const hasDocTitleInPreFlow = Boolean(
     bp.preTableParagraphs?.some((p) => p.role === "doc-title")
   );
@@ -1121,6 +1287,10 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
               </div>
             )}
             {renderMetadataTableIfApplicable()}
+          </div>
+        ) : useExactVisualBlocks ? (
+          <div className="mb-3">
+            {bp.exactPreBlocks!.map((blk) => renderExactVisualBlock(blk))}
           </div>
         ) : (
           <>
@@ -1657,93 +1827,103 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
             </div>
           )}
 
-        {/* 5. PRESERVED POST-TABLE PARAGRAPHS (Note :, NAEEM ENGINEERING CONCERNS, ASIF YAR KHAN, THANKS, etc.) */}
-        {bp.postTableParagraphs && bp.postTableParagraphs.length > 0 && (
-          <div className="mt-5 space-y-2.5">
-            {bp.postTableParagraphs
-              .filter(
-                (p) =>
-                  !(
-                    theme.showSignatureStamp &&
-                    bp.hasExplicitSignatureRow &&
-                    bp.signatureColumns.some(
-                      (sc) => sc.toLowerCase() === p.text.toLowerCase()
+        {/* 5. PRESERVED POST-TABLE BLOCKS (Exact Word tables/boxes or NEC paragraphs) */}
+        {useExactVisualBlocks &&
+        bp.exactPostBlocks &&
+        bp.exactPostBlocks.length > 0 ? (
+          <div className="mt-4 space-y-2">
+            {bp.exactPostBlocks.map((blk) => renderExactVisualBlock(blk))}
+          </div>
+        ) : (
+          bp.postTableParagraphs &&
+          bp.postTableParagraphs.length > 0 && (
+            <div className="mt-5 space-y-2.5">
+              {bp.postTableParagraphs
+                .filter(
+                  (p) =>
+                    !(
+                      theme.showSignatureStamp &&
+                      bp.hasExplicitSignatureRow &&
+                      bp.signatureColumns.some(
+                        (sc) => sc.toLowerCase() === p.text.toLowerCase()
+                      )
+                    ) &&
+                    !/^(?:terms\s*(?:&|and)\s*conditions|\d+\.\s+payment|habib\s+bank|meezan\s+bank)/i.test(
+                      p.text
                     )
-                  ) &&
-                  !/^(?:terms\s*(?:&|and)\s*conditions|\d+\.\s+payment|habib\s+bank|meezan\s+bank)/i.test(
-                    p.text
-                  )
-              )
-              .map((p) => {
-                if (p.role === "note-line") {
-                  const prefixMatch = p.text.match(
-                    /^((?:note|notes|remarks)\s*:?\s*)/i
-                  );
-                  const rawPrefix = prefixMatch ? prefixMatch[1] : "Note : ";
-                  const notePrefix = /\s$/.test(rawPrefix)
-                    ? rawPrefix
-                    : `${rawPrefix} `;
+                )
+                .map((p) => {
+                  if (p.role === "note-line") {
+                    const prefixMatch = p.text.match(
+                      /^((?:note|notes|remarks)\s*:?\s*)/i
+                    );
+                    const rawPrefix = prefixMatch ? prefixMatch[1] : "Note : ";
+                    const notePrefix = /\s$/.test(rawPrefix)
+                      ? rawPrefix
+                      : `${rawPrefix} `;
+                    return (
+                      <div
+                        key={p.id}
+                        className="text-xs text-slate-900"
+                        style={{
+                          paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
+                        }}
+                      >
+                        <span className={p.bold ? "font-bold" : "font-medium"}>
+                          {notePrefix}
+                        </span>
+                        <span
+                          contentEditable={isEditable}
+                          suppressContentEditableWarning
+                          onBlur={(e) =>
+                            commitUpdate({
+                              [isDC ? "dcNotes" : "notes"]: (
+                                e.currentTarget.textContent || ""
+                              ).trim(),
+                            })
+                          }
+                          className="editable-field min-w-[120px] inline-block"
+                        >
+                          {(isDC ? doc.dcNotes : doc.notes) || ""}
+                        </span>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={p.id}
-                      className="text-xs text-slate-900"
+                      className={
+                        p.align === "center"
+                          ? "text-center"
+                          : p.align === "right"
+                          ? "text-right"
+                          : "text-left"
+                      }
                       style={{
                         paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
+                        fontWeight: p.bold ? 800 : 500,
+                        textDecoration: p.underline ? "underline" : undefined,
+                        fontSize: p.fontSizePt
+                          ? `${Math.min(14, Math.max(10, p.fontSizePt))}pt`
+                          : "11pt",
+                        color: "#000000",
                       }}
                     >
-                      <span className={p.bold ? "font-bold" : "font-medium"}>
-                        {notePrefix}
-                      </span>
-                      <span
-                        contentEditable={isEditable}
-                        suppressContentEditableWarning
-                        onBlur={(e) =>
-                          commitUpdate({
-                            [isDC ? "dcNotes" : "notes"]: (
-                              e.currentTarget.textContent || ""
-                            ).trim(),
-                          })
-                        }
-                        className="editable-field min-w-[120px] inline-block"
-                      >
-                        {(isDC ? doc.dcNotes : doc.notes) || ""}
-                      </span>
+                      {renderEmbeddedImages(p.images, p.align)}
+                      {p.text}
                     </div>
                   );
-                }
-
-                return (
-                  <div
-                    key={p.id}
-                    className={
-                      p.align === "center"
-                        ? "text-center"
-                        : p.align === "right"
-                        ? "text-right"
-                        : "text-left"
-                    }
-                    style={{
-                      paddingLeft: p.indentPx ? `${p.indentPx}px` : undefined,
-                      fontWeight: p.bold ? 800 : 500,
-                      textDecoration: p.underline ? "underline" : undefined,
-                      fontSize: p.fontSizePt
-                        ? `${Math.min(14, Math.max(10, p.fontSizePt))}pt`
-                        : "11pt",
-                      color: "#000000",
-                    }}
-                  >
-                    {renderEmbeddedImages(p.images, p.align)}
-                    {p.text}
-                  </div>
-                );
-              })}
-          </div>
+                })}
+            </div>
+          )
         )}
       </div>
 
-      {/* 6. EXPLICIT SIGNATURE ROW & WORD FOOTER (Only if present in .docx) */}
+      {/* 6. EXPLICIT SIGNATURE ROW & WORD FOOTER (Only if present in .docx and not already in exactPostBlocks) */}
       <div>
-        {theme.showSignatureStamp &&
+        {!useExactVisualBlocks &&
+          theme.showSignatureStamp &&
           bp.hasExplicitSignatureRow &&
           bp.signatureColumns.length >= 2 && (
             <div

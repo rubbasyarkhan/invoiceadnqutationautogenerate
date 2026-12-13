@@ -5,6 +5,8 @@ import {
   DocxEmbeddedImage,
   DocxRichParagraph,
   DocxTableColumn,
+  DocxVisualBlock,
+  DocxVisualParagraph,
   DocumentType,
   ImportedDocxBlueprint,
   TemplateTheme,
@@ -1535,6 +1537,282 @@ export async function parseDocxFile(
   const signatureColumns = extractSignatureLabels(rawPostBlocks);
   const hasExplicitSignatureRow = signatureColumns.length >= 2;
 
+  // Build full-fidelity visual blocks (preserves exact Word tables, borders, cell colors, logos & live field tokens)
+  const detectedTemplateFields: { key: string; label: string; defaultValue?: string }[] = [];
+  const registerCustomField = (label: string, defaultValue?: string): string => {
+    const cleanLabel = label.replace(/[:.]+$/, "").trim();
+    const key = cleanLabel
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "");
+    if (!key) return "";
+    if (!detectedTemplateFields.some((f) => f.key === key)) {
+      detectedTemplateFields.push({
+        key,
+        label: cleanLabel,
+        defaultValue: defaultValue?.trim() || undefined,
+      });
+    }
+    return `{{FIELD_${key}}}`;
+  };
+
+  const tokenizeSingleSegment = (rawSeg: string, blockIdx: number): string => {
+    const t = (rawSeg || "").trim();
+    if (!t) return "";
+
+    // Standalone document title (e.g. QUOTATION / TAX INVOICE / DELIVERY CHALLAN)
+    if (
+      /^(?:commercial\s+|sales\s+|price\s+)?(?:quotation|quote|tax\s+invoice|proforma\s+invoice|invoice|delivery\s+challan|challan)$/i.test(
+        t
+      )
+    ) {
+      return "{{DOC_TITLE}}";
+    }
+
+    // Never tokenize seller registration / company identity lines in top letterhead
+    if (/^(?:reg\.?\s*no|ntn|strn|iso|www\.|http|email|tel|cell|mob|ph)/i.test(t) && blockIdx <= 2) {
+      return t;
+    }
+
+    // Quote / Invoice / Challan / Ref number line (e.g. "QUOTE NO.:  EV-Q-2026-001")
+    const docNoLine = t.match(
+      /^((?:quote|quotation|tax\s*invoice|invoice|challan|dc|ref(?:erence)?)\s*(?:no\.?|#)?\s*:?)\s+.*$/i
+    );
+    if (docNoLine && !/^date\b/i.test(t) && !/date\s*[:.]/i.test(t)) {
+      const label = docNoLine[1].replace(/:?\s*$/, "").trim();
+      return `${label}: {{DOC_NO}}`;
+    }
+
+    // Combined Ref & Date line
+    if (/\bref(?:erence)?\.?/i.test(t) && /\bdate\.?/i.test(t)) {
+      return "Ref.: {{DOC_NO}}    Date: {{DATE}}";
+    }
+
+    // Date line (e.g. "DATE: ____ / ____ / 20____" or "Date: 19-09-2019")
+    const dateLine = t.match(
+      /^((?:issue\s+|invoice\s+|quotation\s+|delivery\s+)?date|dated)\s*[:.]\s*.*$/i
+    );
+    if (dateLine) {
+      const label = dateLine[1].trim();
+      return `${label}: {{DATE}}`;
+    }
+
+    // Attention line (e.g. "Attn: FAISAL MASOOD SAB:" or "ATT: Mr. Aftab")
+    const attLine = t.match(/^(att(?:n|ention)?\.?)\s*[:.]?\s*.*$/i);
+    if (attLine) {
+      const label = attLine[1].replace(/\.?$/, "").trim();
+      return `${label}: {{CLIENT_ATT}}`;
+    }
+
+    // Customer / Company line (e.g. "Company: MID PAKISTAN" or "M/s: ...")
+    const compLine = t.match(
+      /^((?:company|customer|client|buyer|m\/s|party|bill\s+to|to))\s*[:.]\s*.*$/i
+    );
+    if (compLine && !/^company\s+reg/i.test(t)) {
+      const label = compLine[1].trim();
+      return `${label}: {{CLIENT_COMPANY}}`;
+    }
+
+    // Designation line
+    const desigLine = t.match(/^(designation|title)\s*[:.]\s*.*$/i);
+    if (desigLine) {
+      return `${desigLine[1].trim()}: {{CLIENT_DESIGNATION}}`;
+    }
+
+    // Any OTHER dynamic "Label: value" field (e.g. VALIDITY: 15 Days, PROJECT: ..., SITE: ..., P.O. NO.: ..., VEHICLE NO.: ..., PHONE: ..., ADDRESS: ...)
+    const genericField = t.match(/^([A-Za-z][A-Za-z0-9\s./#&-]{1,26})\s*:\s*(.*)$/);
+    if (genericField) {
+      const rawLabel = genericField[1].trim();
+      const rawVal = (genericField[2] || "").trim();
+      // Skip static headings that shouldn't become form fields
+      if (
+        !/^(?:prepared\s+for|terms|notes?|bank|reg\.?\s*no|http|https|mailto)$/i.test(
+          rawLabel
+        )
+      ) {
+        // Keep helpful default values like "15 Days" for Validity, but strip blank underscores or old sample names
+        const isValidityOrTerms = /^(?:validity|valid\s+for|payment\s+terms|delivery\s+time|currency)$/i.test(
+          rawLabel
+        );
+        const cleanDefault =
+          isValidityOrTerms && rawVal && !/^[_.\-/\s]+$/.test(rawVal)
+            ? rawVal
+            : "";
+        const token = registerCustomField(rawLabel, cleanDefault);
+        if (token) {
+          return `${rawLabel}: ${token}`;
+        }
+      }
+    }
+
+    return t;
+  };
+
+  const tokenizePreFieldText = (rawText: string, blockIdx: number): string => {
+    const t = (rawText || "").trim();
+    if (!t) return "";
+    // Support multiple fields on the same line separated by tabs or 4+ spaces (e.g. "Company: MID PAKISTAN\tPROJECT:")
+    if (t.includes("\t")) {
+      return t
+        .split("\t")
+        .map((seg) => tokenizeSingleSegment(seg, blockIdx))
+        .filter(Boolean)
+        .join("    ");
+    }
+    return tokenizeSingleSegment(t, blockIdx);
+  };
+
+  const toVisualParagraph = (
+    p: XmlParagraph,
+    id: string,
+    isPreSection: boolean,
+    blockIdx: number,
+    cellBg?: string
+  ): DocxVisualParagraph => {
+    const rawText = p.text || "";
+    const text = isPreSection
+      ? tokenizePreFieldText(rawText, blockIdx)
+      : rawText.trim();
+    const effectiveBg = p.bgColor || cellBg;
+    const bgIsDark = Boolean(effectiveBg && isDarkColor(effectiveBg));
+
+    let textColor = p.textColor;
+    if (bgIsDark) {
+      // Keep crisp white/light text on dark header/title cells
+      if (!textColor || isDarkColor(textColor)) {
+        textColor = "#FFFFFF";
+      }
+    } else if (!textColor || (isNearWhite(textColor) && !bgIsDark)) {
+      textColor = "#0F172A";
+    }
+
+    return {
+      id,
+      text,
+      align: p.align || "left",
+      bold: p.bold,
+      italic: p.italic,
+      underline: p.underline,
+      fontSizePt: Math.max(8, Math.min(26, Math.round((p.fontSizeHalfPt || 20) / 2))),
+      textColor,
+      bgColor: p.bgColor,
+      indentPx: p.indentPx || undefined,
+      hasBorder: p.hasBorder || undefined,
+      hasBottomBorder: p.hasBottomBorder || undefined,
+      images: p.images && p.images.length > 0 ? p.images : undefined,
+    };
+  };
+
+  const buildExactVisualBlocks = (
+    blocks: DocBlock[],
+    isPreSection: boolean,
+    skipIndices?: Set<number>
+  ): DocxVisualBlock[] => {
+    const out: DocxVisualBlock[] = [];
+    blocks.forEach((b, idx) => {
+      if (skipIndices?.has(idx)) return;
+      if (b.kind === "p") {
+        const hasText = Boolean(b.p.text?.trim());
+        const hasImgs = Boolean(b.p.images?.length);
+        if (!hasText && !hasImgs && !b.p.hasBottomBorder && !b.p.bgColor) return;
+        out.push({
+          kind: "p",
+          p: toVisualParagraph(
+            b.p,
+            `vb_${isPreSection ? "pre" : "post"}_p_${idx}`,
+            isPreSection,
+            idx
+          ),
+        });
+      } else {
+        const totalTwips =
+          b.tbl.gridWidths.reduce((s, w) => s + (w || 0), 0) ||
+          (b.tbl.rows[0]?.cells.reduce((s, c) => s + (c.widthTwips || 0), 0) || 0);
+
+        const rows = b.tbl.rows
+          .map((row, rIdx) => {
+            const cells = row.cells.map((cell, cIdx) => {
+              const widthPercent =
+                totalTwips > 0 && cell.widthTwips > 0
+                  ? Math.max(5, Math.min(100, Math.round((cell.widthTwips / totalTwips) * 100)))
+                  : undefined;
+
+              const rawParas =
+                cell.paragraphs && cell.paragraphs.length > 0
+                  ? cell.paragraphs
+                  : [
+                      {
+                        text: cell.text,
+                        rawTextWithLeadingSpaces: cell.text,
+                        align: cell.align,
+                        bold: cell.bold,
+                        italic: false,
+                        underline: false,
+                        fontSizeHalfPt: 20,
+                        indentPx: 0,
+                        textColor: cell.textColor,
+                        bgColor: undefined,
+                        hasBorder: false,
+                        hasBottomBorder: false,
+                        images: cell.images,
+                      } as XmlParagraph,
+                    ];
+
+              const visualParas = rawParas
+                .filter(
+                  (cp) =>
+                    Boolean(cp.text?.trim()) ||
+                    Boolean(cp.images?.length) ||
+                    Boolean(cp.hasBottomBorder)
+                )
+                .map((cp, pIdx) =>
+                  toVisualParagraph(
+                    cp,
+                    `vb_${isPreSection ? "pre" : "post"}_t${idx}_r${rIdx}_c${cIdx}_p${pIdx}`,
+                    isPreSection,
+                    idx,
+                    cell.bgColor
+                  )
+                );
+
+              return {
+                colSpan: cell.gridSpan > 1 ? cell.gridSpan : undefined,
+                widthPercent,
+                align: cell.align || "left",
+                bgColor: cell.bgColor,
+                hasBorders: cell.hasBorders,
+                paragraphs: visualParas,
+              };
+            });
+
+            return { cells };
+          })
+          .filter((r) =>
+            r.cells.some(
+              (c) => c.paragraphs.length > 0 || Boolean(c.bgColor)
+            )
+          );
+
+        if (rows.length > 0) {
+          out.push({
+            kind: "tbl",
+            id: `vb_${isPreSection ? "pre" : "post"}_tbl_${idx}`,
+            borderStyle: b.tbl.borderStyle,
+            hasOuterFrame: b.tbl.hasOuterFrame,
+            hasInsideH: b.tbl.hasInsideH,
+            hasInsideV: b.tbl.hasInsideV,
+            borderColor: b.tbl.borderColor,
+            rows,
+          });
+        }
+      }
+    });
+    return out;
+  };
+
+  const exactPreBlocks = buildExactVisualBlocks(preItemsBlocks, true);
+  const exactPostBlocks = buildExactVisualBlocks(rawPostBlocks, false, consumedPostIndices);
+
   // Decide whether to use exact paragraph flow (for letterheads/ATT blocks like NEC) vs structured corporate grid
   const preserveExactFlow =
     headerLayout === "image-letterhead" ||
@@ -1566,6 +1844,9 @@ export async function parseDocxFile(
     hasPreMetaTable,
     preTableParagraphs,
     postTableParagraphs,
+    exactPreBlocks,
+    exactPostBlocks,
+    detectedTemplateFields,
     metaLayout,
     buyerHeadingLabel,
     docNoLabel,
