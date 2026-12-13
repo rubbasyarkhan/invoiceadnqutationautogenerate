@@ -1276,7 +1276,11 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         }}
       >
         {areSmallInlineIcons ? (
-          <div className={`inline-flex items-center gap-1.5 ${justifyClass} w-full`}>
+          <div
+            className={`inline-flex items-center gap-1.5 ${justifyClass} w-full ${
+              p.align === "right" ? "flex-row-reverse" : ""
+            }`}
+          >
             {visibleImages.map((img, i) => (
               <img
                 key={i}
@@ -1345,12 +1349,28 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
       ? `1px solid ${tblBorderCol}`
       : undefined;
 
+    // Detect compact single-column metadata box (like QUOTE NO. / DATE / VALIDITY) so it doesn't stretch across 100% width
+    const isCompactMetaBox =
+      !isPostSection &&
+      blk.rows.length === 1 &&
+      blk.rows[0].cells.length === 1 &&
+      Boolean(blk.rows[0].cells[0].bgColor) &&
+      !isDarkHex(blk.rows[0].cells[0].bgColor) &&
+      blk.rows[0].cells[0].paragraphs.length >= 2 &&
+      blk.rows[0].cells[0].paragraphs.every(
+        (cp) => (cp.text || "").length <= 48 && !(cp.images && cp.images.length)
+      );
+
     return (
       <table
         key={blk.id}
-        className="w-full border-collapse my-2"
+        className={`border-collapse my-2 ${isCompactMetaBox ? "" : "w-full"}`}
         style={{
-          border: outerBorder,
+          width: isCompactMetaBox ? "38%" : "100%",
+          minWidth: isCompactMetaBox ? "230px" : undefined,
+          border:
+            outerBorder ||
+            (isCompactMetaBox ? `1px solid ${tblBorderCol}` : undefined),
           tableLayout: "fixed",
         }}
       >
@@ -1363,16 +1383,22 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                   blk.borderStyle === "full-grid" ||
                   blk.hasInsideH ||
                   blk.hasInsideV;
+                const isDarkHeaderCell = Boolean(
+                  cell.bgColor && isDarkHex(cell.bgColor)
+                );
 
                 return (
                   <td
                     key={cIdx}
                     colSpan={cell.colSpan}
-                    className="align-middle px-2.5 py-1.5"
+                    className={`${
+                      isDarkHeaderCell ? "align-middle" : "align-top"
+                    } px-2.5 py-2`}
                     style={{
-                      width: cell.widthPercent
-                        ? `${cell.widthPercent}%`
-                        : undefined,
+                      width:
+                        !isCompactMetaBox && cell.widthPercent
+                          ? `${cell.widthPercent}%`
+                          : undefined,
                       backgroundColor: cell.bgColor || undefined,
                       textAlign: cell.align || "left",
                       border: showCellBorder
