@@ -24,13 +24,11 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
     }
   }, [autoFocusTrigger]);
 
-  const handleSubmit = async (e?: React.FormEvent) => {
-    if (e && typeof e.preventDefault === "function") {
-      e.preventDefault();
-    }
-    if (!promptText.trim() || isGenerating) return;
+  const runPrompt = async (textToRun: string) => {
+    const clean = textToRun.trim();
+    if (!clean || isGenerating) return;
     try {
-      await onGenerate(promptText);
+      await onGenerate(clean);
       setPromptText("");
     } catch (err) {
       console.warn("AI submit caught:", err);
@@ -40,15 +38,19 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
   return (
     <div className="rounded-2xl bg-[#ECF9F4] border border-[#C5EBE0] p-3.5 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <Sparkles className="w-4 h-4 text-[#0D6E66] shrink-0" />
-          <span className="font-outfit text-xs font-bold text-[#073B3A]">
-            Speak or Type to Fill Automatically
+          <span className="font-outfit text-xs font-bold text-[#073B3A] truncate">
+            Speak or Type to Fill Form
           </span>
         </div>
 
         <VoiceRecorder
           onTranscript={(text) => setPromptText(text)}
+          onSpeechComplete={(finalText) => {
+            setPromptText(finalText);
+            runPrompt(finalText);
+          }}
           isProcessing={isGenerating}
         />
       </div>
@@ -62,10 +64,10 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              handleSubmit();
+              runPrompt(promptText);
             }
           }}
-          placeholder='e.g. "Hanif Textile: 2 Motors at 18,500 and 4 Coils at 4,200"'
+          placeholder='Say or type: "Hanif Textile, 2 Motors 18500, 4 Coils 4200"'
           rows={2}
           disabled={isGenerating}
           className="flex-1 bg-white rounded-xl px-3 py-2 text-base sm:text-xs text-slate-900 placeholder-slate-400 resize-none border border-[#C5EBE0] focus:outline-none focus:border-[#0D6E66]"
@@ -74,7 +76,7 @@ export const AIPromptBox: React.FC<AIPromptBoxProps> = ({
         <button
           type="button"
           id="ai-apply-btn"
-          onClick={() => handleSubmit()}
+          onClick={() => runPrompt(promptText)}
           disabled={!promptText.trim() || isGenerating}
           className="px-3.5 py-2.5 rounded-xl bg-[#0D6E66] hover:bg-[#095952] text-white font-semibold text-xs inline-flex items-center gap-1 transition disabled:opacity-45 shrink-0"
         >

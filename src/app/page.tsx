@@ -27,6 +27,7 @@ import { buildCompanyTemplateIdsMap } from "@/lib/template-resolver";
 import { fallbackConversationalExtraction } from "@/lib/ai-extractor";
 import {
   hydrateWorkspaceFromCloud,
+  saveTemplateAndCompany,
   saveCompanyProfile,
   deleteCompanyProfile,
   saveCustomTemplate,
@@ -34,6 +35,8 @@ import {
   saveDocument,
   deleteDocument,
   resetAllWorkspaceData,
+  isCloudWriteInProgress,
+  wasRecentlyWrittenLocally,
 } from "@/lib/storage-manager";
 import {
   parseDocxFile,
@@ -118,10 +121,16 @@ export default function Home() {
   useEffect(() => {
     let isMounted = true;
 
-    async function loadData() {
+    async function loadData(isBackgroundRefresh = false) {
+      if (
+        isBackgroundRefresh &&
+        (isCloudWriteInProgress() || wasRecentlyWrittenLocally(8000))
+      ) {
+        return;
+      }
       try {
         const cloud = await hydrateWorkspaceFromCloud();
-        if (!isMounted) return;
+        if (!isMounted || cloud.skippedBecauseBusy) return;
 
         setCloudSynced(cloud.cloudSynced);
         setCompanies(cloud.companies);
@@ -183,19 +192,22 @@ export default function Home() {
       }
     }
 
-    loadData();
+    loadData(false);
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        loadData();
+        loadData(true);
       }
     };
-    window.addEventListener("focus", loadData);
+    const handleFocus = () => {
+      loadData(true);
+    };
+    window.addEventListener("focus", handleFocus);
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       isMounted = false;
-      window.removeEventListener("focus", loadData);
+      window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
@@ -690,14 +702,16 @@ export default function Home() {
         );
       }
 
+      if (extracted._matched === false) {
+        showToast(
+          'Could not read items. Try: "Hanif Textile, 2 Motors 18500, 4 Coils 4200"'
+        );
+        return;
+      }
+
       const updatedCompany = extracted.company
         ? { ...currentDoc.company, ...extracted.company }
         : currentDoc.company;
-
-      if (extracted.company) {
-        setActiveCompany(updatedCompany);
-        saveCompanyProfile(updatedCompany);
-      }
 
       const merged = recalculateDocument({
         ...currentDoc,
@@ -739,14 +753,15 @@ export default function Home() {
 
       setCurrentDoc(merged);
       try {
-        confetti({ particleCount: 35, spread: 65, origin: { y: 0.2 } });
+        confetti({ particleCount: 30, spread: 60, origin: { y: 0.2 } });
       } catch {}
       showToast(
-        `Document Set Updated (${merged.quotationNo} • ${merged.invoiceNo} • ${merged.dcNo})`
+        extracted._summary ||
+          `Document updated (${merged.quotationNo} • ${merged.invoiceNo} • ${merged.dcNo})`
       );
     } catch (err: any) {
       console.warn("AI Generation handled error:", err);
-      showToast("Document set updated");
+      showToast("Could not process prompt. Please try again.");
     } finally {
       setIsGeneratingAI(false);
     }
@@ -867,40 +882,54 @@ export default function Home() {
       },
     };
 
-    const updatedTemplates = await saveCustomTemplate(enrichedTpl);
-    setTemplates(updatedTemplates);
-    setActiveTemplate(enrichedTpl);
+    const {
+      templates: updatedTemplates,
+      companies: updatedCompanies,
+      cloudOk,
+      cloudError,
+    } = await saveTemplateAndCompany(enrichedTpl, enrichedComp);
 
-    const updatedCompanies = await saveCompanyProfile(enrichedComp);
+    const savedTpl =
+      updatedTemplates.find((t) => t.id === enrichedTpl.id) || enrichedTpl;
+    const savedComp =
+      updatedCompanies.find((c) => c.id === enrichedComp.id) || enrichedComp;
+
+    setTemplates(updatedTemplates);
+    setActiveTemplate(savedTpl);
     setCompanies(updatedCompanies);
-    setActiveCompany(enrichedComp);
+    setActiveCompany(savedComp);
+    setCloudSynced(cloudOk);
 
     const linkedMap = buildCompanyTemplateIdsMap(
-      enrichedComp,
+      savedComp,
       updatedTemplates,
-      enrichedTpl.id
+      savedTpl.id
     );
 
     if (options?.openInEditor !== false) {
-      handleCreateNewSet(slot, enrichedComp, enrichedTpl, updatedTemplates);
+      handleCreateNewSet(slot, savedComp, savedTpl, updatedTemplates);
       try {
-        confetti({ particleCount: 65, spread: 85, origin: { y: 0.3 } });
+        confetti({ particleCount: 55, spread: 75, origin: { y: 0.3 } });
       } catch {}
       showToast(
-        `Uploaded & applied "${enrichedTpl.name}" (${slot.toUpperCase()}) for ${enrichedComp.name}!`
+        cloudOk
+          ? `Uploaded & synced "${savedTpl.name}" (${slot.toUpperCase()})!`
+          : cloudError || "Saved locally, but cloud sync failed. Check internet."
       );
     } else {
       setCurrentDoc((prev) =>
         recalculateDocument({
           ...prev,
-          company: enrichedComp,
-          templateId: enrichedTpl.id,
+          company: savedComp,
+          templateId: savedTpl.id,
           templateIds: linkedMap,
-          themeColor: enrichedTpl.primaryColor,
+          themeColor: savedTpl.primaryColor,
         })
       );
       showToast(
-        `Saved ${slot.toUpperCase()} template for ${enrichedComp.name} & synced to cloud!`
+        cloudOk
+          ? `Saved ${slot.toUpperCase()} template & synced across all devices!`
+          : cloudError || "Saved locally, but cloud sync failed. Check internet."
       );
     }
   };

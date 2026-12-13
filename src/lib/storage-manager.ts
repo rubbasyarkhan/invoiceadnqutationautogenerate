@@ -6,6 +6,7 @@ import {
   readRawStoredSequences,
   setStoredSequencesFromCloud,
 } from "./sequence-manager";
+import { compressDataUrlImage } from "./image-compress";
 
 const STORAGE_KEYS = {
   COMPANIES: "quotai_saved_companies",
@@ -52,42 +53,224 @@ function sanitizeCustomTemplate(tpl: TemplateTheme): TemplateTheme {
   };
 }
 
+async function optimizeTemplateForCloud(
+  tpl: TemplateTheme
+): Promise<TemplateTheme> {
+  const sanitized = sanitizeCustomTemplate(tpl);
+  if (!sanitized.docxBlueprint) return sanitized;
+
+  const dedup = new Map<string, string>();
+  const compressOnce = async (
+    url: string | undefined,
+    maxW = 1400,
+    maxH = 900
+  ): Promise<string | undefined> => {
+    if (!url) return url;
+    const cached = dedup.get(url);
+    if (cached) return cached;
+    const compressed =
+      (await compressDataUrlImage(url, {
+        maxWidth: maxW,
+        maxHeight: maxH,
+        quality: 0.84,
+      })) || url;
+    dedup.set(url, compressed);
+    return compressed;
+  };
+
+  const bp = { ...sanitized.docxBlueprint };
+
+  if (bp.logoDataUrl) {
+    bp.logoDataUrl = await compressOnce(bp.logoDataUrl, 1200, 800);
+  }
+
+  if (Array.isArray(bp.headerImages) && bp.headerImages.length > 0) {
+    bp.headerImages = await Promise.all(
+      bp.headerImages.map(async (img) => ({
+        ...img,
+        dataUrl: (await compressOnce(img.dataUrl, 1400, 900)) || img.dataUrl,
+      }))
+    );
+  }
+
+  if (Array.isArray(bp.preTableParagraphs) && bp.preTableParagraphs.length > 0) {
+    bp.preTableParagraphs = await Promise.all(
+      bp.preTableParagraphs.map(async (p) => {
+        if (!p.images?.length) return p;
+        return {
+          ...p,
+          images: await Promise.all(
+            p.images.map(async (img) => ({
+              ...img,
+              dataUrl:
+                (await compressOnce(img.dataUrl, 1400, 900)) || img.dataUrl,
+            }))
+          ),
+        };
+      })
+    );
+  }
+
+  if (
+    Array.isArray(bp.postTableParagraphs) &&
+    bp.postTableParagraphs.length > 0
+  ) {
+    bp.postTableParagraphs = await Promise.all(
+      bp.postTableParagraphs.map(async (p) => {
+        if (!p.images?.length) return p;
+        return {
+          ...p,
+          images: await Promise.all(
+            p.images.map(async (img) => ({
+              ...img,
+              dataUrl:
+                (await compressOnce(img.dataUrl, 1400, 900)) || img.dataUrl,
+            }))
+          ),
+        };
+      })
+    );
+  }
+
+  return {
+    ...sanitized,
+    docxBlueprint: bp,
+  };
+}
+
+async function optimizeCompanyForCloud(
+  comp: CompanyProfile
+): Promise<CompanyProfile> {
+  if (!comp.logoUrl) return comp;
+  const compressedLogo = await compressDataUrlImage(comp.logoUrl, {
+    maxWidth: 800,
+    maxHeight: 600,
+    quality: 0.85,
+  });
+  return {
+    ...comp,
+    logoUrl: compressedLogo,
+  };
+}
+
 let sessionCustomTemplatesCache: TemplateTheme[] = [];
 let sessionCompaniesCache: CompanyProfile[] = [];
 let sessionDocumentsCache: InvoiceDocument[] = [];
 let hasHydratedFromCloud = false;
+let pendingWritesCount = 0;
+let lastLocalWriteAt = 0;
+let lastCloudUpdatedAt = 0;
 
-async function syncWorkspacePatchToCloud(patch: {
-  companies?: CompanyProfile[];
-  templates?: TemplateTheme[];
-  documents?: InvoiceDocument[];
-}): Promise<boolean> {
-  if (typeof window === "undefined") return false;
+export function isCloudWriteInProgress(): boolean {
+  return pendingWritesCount > 0;
+}
+
+export function wasRecentlyWrittenLocally(windowMs = 6000): boolean {
+  return Date.now() - lastLocalWriteAt < windowMs;
+}
+
+function writeLocalCaches() {
   try {
-    const resp = await fetch("/api/workspace", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...patch,
-        sequences: readRawStoredSequences(),
-      }),
-    });
-    return resp.ok;
-  } catch (err) {
-    console.warn("Cloud workspace sync failed:", err);
-    return false;
+    localStorage.setItem(
+      STORAGE_KEYS.COMPANIES,
+      JSON.stringify(sessionCompaniesCache)
+    );
+  } catch {}
+  try {
+    localStorage.setItem(
+      STORAGE_KEYS.TEMPLATES,
+      JSON.stringify(sessionCustomTemplatesCache)
+    );
+  } catch {}
+  try {
+    localStorage.setItem(
+      STORAGE_KEYS.DOCUMENTS,
+      JSON.stringify(sessionDocumentsCache)
+    );
+  } catch {}
+}
+
+/**
+ * Atomically persists the FULL workspace snapshot to /api/workspace so
+ * concurrent or sequential saves NEVER lose templates, companies, or documents.
+ */
+async function syncFullWorkspaceToCloud(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  if (typeof window === "undefined") return { ok: false, error: "No window" };
+
+  pendingWritesCount += 1;
+  lastLocalWriteAt = Date.now();
+
+  const bodyStr = JSON.stringify({
+    companies: sessionCompaniesCache,
+    templates: sessionCustomTemplatesCache,
+    documents: sessionDocumentsCache,
+    sequences: readRawStoredSequences(),
+  });
+
+  try {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const resp = await fetch("/api/workspace", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: bodyStr,
+        });
+
+        if (resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          if (data?.updatedAt) {
+            lastCloudUpdatedAt = Number(data.updatedAt) || Date.now();
+          }
+          lastLocalWriteAt = Date.now();
+          return { ok: true };
+        }
+
+        const errText = await resp.text().catch(() => "");
+        if (resp.status === 413) {
+          return {
+            ok: false,
+            error:
+              "File is too large for cloud sync. Please use a smaller letterhead image in your Word file.",
+          };
+        }
+        if (attempt === 2) {
+          return {
+            ok: false,
+            error: `Cloud save failed (HTTP ${resp.status})${
+              errText ? `: ${errText.slice(0, 120)}` : ""
+            }`,
+          };
+        }
+      } catch (netErr: any) {
+        if (attempt === 2) {
+          return {
+            ok: false,
+            error: netErr?.message || "Network error while saving to cloud.",
+          };
+        }
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    return { ok: false, error: "Could not save to cloud." };
+  } finally {
+    pendingWritesCount = Math.max(0, pendingWritesCount - 1);
   }
 }
 
 /**
  * Fetches the authoritative shared workspace state from the cloud (/api/workspace)
  * so uploads on laptop appear immediately on mobile and vice-versa.
+ * Never overwrites state while a local write is in flight or fresher than the cloud response.
  */
 export async function hydrateWorkspaceFromCloud(): Promise<{
   companies: CompanyProfile[];
   templates: TemplateTheme[];
   documents: InvoiceDocument[];
   cloudSynced: boolean;
+  skippedBecauseBusy?: boolean;
 }> {
   if (typeof window === "undefined") {
     return {
@@ -98,6 +281,18 @@ export async function hydrateWorkspaceFromCloud(): Promise<{
     };
   }
 
+  // Never clobber in-flight uploads/saves
+  if (pendingWritesCount > 0) {
+    return {
+      companies: sessionCompaniesCache,
+      templates: [...BUILTIN_TEMPLATES, ...sessionCustomTemplatesCache],
+      documents: sessionDocumentsCache,
+      cloudSynced: true,
+      skippedBecauseBusy: true,
+    };
+  }
+
+  const fetchStartedAt = Date.now();
   const { recalculateDocument } = await import("./math-engine");
 
   try {
@@ -106,6 +301,34 @@ export async function hydrateWorkspaceFromCloud(): Promise<{
     });
     if (resp.ok) {
       const data = await resp.json();
+
+      // If a local write started while this GET was in flight, discard stale GET
+      if (pendingWritesCount > 0 || lastLocalWriteAt > fetchStartedAt) {
+        return {
+          companies: sessionCompaniesCache,
+          templates: [...BUILTIN_TEMPLATES, ...sessionCustomTemplatesCache],
+          documents: sessionDocumentsCache,
+          cloudSynced: true,
+          skippedBecauseBusy: true,
+        };
+      }
+
+      const incomingUpdatedAt = Number(data?.updatedAt) || 0;
+      if (
+        hasHydratedFromCloud &&
+        lastCloudUpdatedAt > 0 &&
+        incomingUpdatedAt > 0 &&
+        incomingUpdatedAt < lastCloudUpdatedAt
+      ) {
+        return {
+          companies: sessionCompaniesCache,
+          templates: [...BUILTIN_TEMPLATES, ...sessionCustomTemplatesCache],
+          documents: sessionDocumentsCache,
+          cloudSynced: true,
+          skippedBecauseBusy: true,
+        };
+      }
+
       const cloudCompanies = cleanCompanyList(
         Array.isArray(data?.companies) ? data.companies : []
       );
@@ -127,30 +350,16 @@ export async function hydrateWorkspaceFromCloud(): Promise<{
         setStoredSequencesFromCloud(data.sequences);
       }
 
+      if (incomingUpdatedAt > 0) {
+        lastCloudUpdatedAt = incomingUpdatedAt;
+      }
+
       sessionCompaniesCache = cloudCompanies;
       sessionCustomTemplatesCache = cloudCustomTemplates;
       sessionDocumentsCache = cloudDocuments;
       hasHydratedFromCloud = true;
 
-      // Update local cache safely
-      try {
-        localStorage.setItem(
-          STORAGE_KEYS.COMPANIES,
-          JSON.stringify(cloudCompanies)
-        );
-      } catch {}
-      try {
-        localStorage.setItem(
-          STORAGE_KEYS.TEMPLATES,
-          JSON.stringify(cloudCustomTemplates)
-        );
-      } catch {}
-      try {
-        localStorage.setItem(
-          STORAGE_KEYS.DOCUMENTS,
-          JSON.stringify(cloudDocuments)
-        );
-      } catch {}
+      writeLocalCaches();
 
       return {
         companies: cloudCompanies,
@@ -168,6 +377,58 @@ export async function hydrateWorkspaceFromCloud(): Promise<{
   const templates = await getStoredTemplates();
   const documents = await getSavedDocuments();
   return { companies, templates, documents, cloudSynced: false };
+}
+
+/**
+ * Atomic single-request save for uploading a Word template + updating its linked company.
+ * Compresses large embedded images and persists everything in ONE cloud write.
+ */
+export async function saveTemplateAndCompany(
+  template: TemplateTheme,
+  company: CompanyProfile
+): Promise<{
+  templates: TemplateTheme[];
+  companies: CompanyProfile[];
+  cloudOk: boolean;
+  cloudError?: string;
+}> {
+  const [optTpl, optComp] = await Promise.all([
+    optimizeTemplateForCloud(template),
+    optimizeCompanyForCloud(company),
+  ]);
+
+  // Update templates cache
+  const nextTemplates = [...sessionCustomTemplatesCache];
+  const tplIdx = nextTemplates.findIndex((t) => t.id === optTpl.id);
+  if (tplIdx >= 0) {
+    nextTemplates[tplIdx] = optTpl;
+  } else {
+    nextTemplates.push(optTpl);
+  }
+  sessionCustomTemplatesCache = nextTemplates;
+
+  // Update companies cache
+  const compList = await getStoredCompanies();
+  const compIdx = compList.findIndex((c) => c.id === optComp.id);
+  const stampedComp = { ...optComp, updatedAt: Date.now() };
+  let nextCompanies: CompanyProfile[];
+  if (compIdx >= 0) {
+    nextCompanies = [...compList];
+    nextCompanies[compIdx] = stampedComp;
+  } else {
+    nextCompanies = [...compList, { ...stampedComp, createdAt: Date.now() }];
+  }
+  sessionCompaniesCache = nextCompanies;
+
+  writeLocalCaches();
+
+  const sync = await syncFullWorkspaceToCloud();
+  return {
+    templates: [...BUILTIN_TEMPLATES, ...nextTemplates],
+    companies: nextCompanies,
+    cloudOk: sync.ok,
+    cloudError: sync.error,
+  };
 }
 
 /**
@@ -193,14 +454,15 @@ export async function getStoredCompanies(): Promise<CompanyProfile[]> {
 }
 
 /**
- * Save Company (local + instant cloud sync)
+ * Save Company (local + instant atomic cloud sync)
  */
 export async function saveCompanyProfile(
   company: CompanyProfile
 ): Promise<CompanyProfile[]> {
+  const optComp = await optimizeCompanyForCloud(company);
   const list = await getStoredCompanies();
-  const index = list.findIndex((c) => c.id === company.id);
-  const updatedCompany = { ...company, updatedAt: Date.now() };
+  const index = list.findIndex((c) => c.id === optComp.id);
+  const updatedCompany = { ...optComp, updatedAt: Date.now() };
 
   let updatedList: CompanyProfile[];
   if (index >= 0) {
@@ -211,16 +473,14 @@ export async function saveCompanyProfile(
   }
 
   sessionCompaniesCache = updatedList;
-  try {
-    localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(updatedList));
-  } catch {}
+  writeLocalCaches();
 
-  await syncWorkspacePatchToCloud({ companies: updatedList });
+  await syncFullWorkspaceToCloud();
   return updatedList;
 }
 
 /**
- * Delete Company (local + instant cloud sync)
+ * Delete Company (local + instant atomic cloud sync)
  */
 export async function deleteCompanyProfile(
   companyId: string
@@ -229,11 +489,9 @@ export async function deleteCompanyProfile(
   const updatedList = list.filter((c) => c.id !== companyId);
 
   sessionCompaniesCache = updatedList;
-  try {
-    localStorage.setItem(STORAGE_KEYS.COMPANIES, JSON.stringify(updatedList));
-  } catch {}
+  writeLocalCaches();
 
-  await syncWorkspacePatchToCloud({ companies: updatedList });
+  await syncFullWorkspaceToCloud();
   return updatedList;
 }
 
@@ -271,35 +529,33 @@ export async function getStoredTemplates(): Promise<TemplateTheme[]> {
 }
 
 /**
- * Save Custom Uploaded .docx Template (local + instant cloud sync)
+ * Save Custom Uploaded .docx Template (local + instant atomic cloud sync)
  */
 export async function saveCustomTemplate(
   template: TemplateTheme
 ): Promise<TemplateTheme[]> {
-  const sanitized = sanitizeCustomTemplate(template);
+  const optimized = await optimizeTemplateForCloud(template);
   const customList = [...sessionCustomTemplatesCache];
 
-  const index = customList.findIndex((t) => t.id === sanitized.id);
+  const index = customList.findIndex((t) => t.id === optimized.id);
   if (index >= 0) {
-    customList[index] = sanitized;
+    customList[index] = optimized;
   } else {
-    customList.push(sanitized);
+    customList.push(optimized);
   }
 
   sessionCustomTemplatesCache = customList;
+  writeLocalCaches();
 
-  try {
-    localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(customList));
-  } catch (quotaErr) {
-    console.warn("Template image exceeds localStorage quota; syncing to cloud:", quotaErr);
+  const sync = await syncFullWorkspaceToCloud();
+  if (!sync.ok) {
+    throw new Error(sync.error || "Failed to save template to cloud.");
   }
-
-  await syncWorkspacePatchToCloud({ templates: customList });
   return [...BUILTIN_TEMPLATES, ...customList];
 }
 
 /**
- * Delete Custom Template (local + instant cloud sync)
+ * Delete Custom Template (local + instant atomic cloud sync)
  */
 export async function deleteCustomTemplate(
   templateId: string
@@ -309,11 +565,19 @@ export async function deleteCustomTemplate(
   );
   sessionCustomTemplatesCache = nextCustom;
 
-  try {
-    localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(nextCustom));
-  } catch {}
+  // Also clear dangling linkedTemplates references on companies
+  sessionCompaniesCache = sessionCompaniesCache.map((c) => {
+    if (!c.linkedTemplates) return c;
+    const nextLinked = { ...c.linkedTemplates };
+    if (nextLinked.quotation === templateId) delete nextLinked.quotation;
+    if (nextLinked.invoice === templateId) delete nextLinked.invoice;
+    if (nextLinked.dc === templateId) delete nextLinked.dc;
+    return { ...c, linkedTemplates: nextLinked };
+  });
 
-  await syncWorkspacePatchToCloud({ templates: nextCustom });
+  writeLocalCaches();
+
+  await syncFullWorkspaceToCloud();
   return [...BUILTIN_TEMPLATES, ...nextCustom];
 }
 
@@ -342,7 +606,7 @@ export async function getSavedDocuments(): Promise<InvoiceDocument[]> {
 }
 
 /**
- * Save Complete Document Set (local + instant cloud sync)
+ * Save Complete Document Set (local + instant atomic cloud sync)
  */
 export async function saveDocument(
   docData: InvoiceDocument
@@ -369,16 +633,17 @@ export async function saveDocument(
   }
 
   sessionDocumentsCache = updatedList;
-  try {
-    localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(updatedList));
-  } catch {}
+  writeLocalCaches();
 
-  await syncWorkspacePatchToCloud({ documents: updatedList });
+  const sync = await syncFullWorkspaceToCloud();
+  if (!sync.ok) {
+    throw new Error(sync.error || "Failed to save document to cloud.");
+  }
   return updatedList;
 }
 
 /**
- * Delete Saved Document (local + instant cloud sync)
+ * Delete Saved Document (local + instant atomic cloud sync)
  */
 export async function deleteDocument(
   docId: string
@@ -387,11 +652,9 @@ export async function deleteDocument(
   const updatedList = docs.filter((d) => d.id !== docId);
 
   sessionDocumentsCache = updatedList;
-  try {
-    localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(updatedList));
-  } catch {}
+  writeLocalCaches();
 
-  await syncWorkspacePatchToCloud({ documents: updatedList });
+  await syncFullWorkspaceToCloud();
   return updatedList;
 }
 
@@ -402,6 +665,9 @@ export async function deleteDocument(
 export async function resetAllWorkspaceData(): Promise<void> {
   if (typeof window === "undefined") return;
 
+  pendingWritesCount += 1;
+  lastLocalWriteAt = Date.now();
+  lastCloudUpdatedAt = 0;
   sessionCustomTemplatesCache = [];
   sessionCompaniesCache = [];
   sessionDocumentsCache = [];
@@ -418,5 +684,7 @@ export async function resetAllWorkspaceData(): Promise<void> {
     await fetch("/api/workspace", { method: "DELETE" });
   } catch (err) {
     console.warn("Cloud workspace reset failed:", err);
+  } finally {
+    pendingWritesCount = Math.max(0, pendingWritesCount - 1);
   }
 }

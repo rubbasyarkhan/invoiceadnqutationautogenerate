@@ -6,7 +6,9 @@ import path from "path";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const BLOB_PATH = "docset-workspace/state.json";
+// Use immutable versioned blobs under this prefix so every write gets a brand-new
+// URL and NEVER hits Vercel Blob's 60-second edge cache on overwritten paths.
+const BLOB_PREFIX = "docset-workspace/state";
 const LOCAL_FALLBACK_FILE = path.join("/tmp", "docset-workspace-state.json");
 
 export interface CloudWorkspaceState {
@@ -33,31 +35,51 @@ function hasBlobToken(): boolean {
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 }
 
+function normalizeState(parsed: any): CloudWorkspaceState {
+  return {
+    companies: Array.isArray(parsed?.companies) ? parsed.companies : [],
+    templates: Array.isArray(parsed?.templates) ? parsed.templates : [],
+    documents: Array.isArray(parsed?.documents) ? parsed.documents : [],
+    sequences: {
+      quotation: Math.max(0, Number(parsed?.sequences?.quotation) || 0),
+      invoice: Math.max(0, Number(parsed?.sequences?.invoice) || 0),
+      dc: Math.max(0, Number(parsed?.sequences?.dc) || 0),
+    },
+    updatedAt: Number(parsed?.updatedAt) || Date.now(),
+  };
+}
+
+function extractVersionTimestamp(pathname: string, uploadedAt: Date): number {
+  const m = pathname.match(/state-(\d{10,})-/);
+  if (m) {
+    const parsed = Number(m[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return uploadedAt ? new Date(uploadedAt).getTime() : 0;
+}
+
 async function readState(): Promise<CloudWorkspaceState> {
   if (hasBlobToken()) {
     try {
-      const result = await list({ prefix: BLOB_PATH, limit: 5 });
-      const exact =
-        result.blobs.find((b) => b.pathname === BLOB_PATH) || result.blobs[0];
-      if (!exact) return { ...EMPTY_STATE };
+      const result = await list({ prefix: BLOB_PREFIX, limit: 100 });
+      if (!result.blobs.length) return { ...EMPTY_STATE };
 
-      const separator = exact.url.includes("?") ? "&" : "?";
-      const resp = await fetch(`${exact.url}${separator}cb=${Date.now()}`, {
+      // Sort newest version first (by embedded timestamp, then uploadedAt)
+      const sorted = [...result.blobs].sort((a, b) => {
+        const ta = extractVersionTimestamp(a.pathname, a.uploadedAt);
+        const tb = extractVersionTimestamp(b.pathname, b.uploadedAt);
+        if (tb !== ta) return tb - ta;
+        return b.pathname.localeCompare(a.pathname);
+      });
+
+      const latest = sorted[0];
+      const separator = latest.url.includes("?") ? "&" : "?";
+      const resp = await fetch(`${latest.url}${separator}cb=${Date.now()}`, {
         cache: "no-store",
       });
       if (!resp.ok) return { ...EMPTY_STATE };
       const parsed = await resp.json();
-      return {
-        companies: Array.isArray(parsed?.companies) ? parsed.companies : [],
-        templates: Array.isArray(parsed?.templates) ? parsed.templates : [],
-        documents: Array.isArray(parsed?.documents) ? parsed.documents : [],
-        sequences: {
-          quotation: Math.max(0, Number(parsed?.sequences?.quotation) || 0),
-          invoice: Math.max(0, Number(parsed?.sequences?.invoice) || 0),
-          dc: Math.max(0, Number(parsed?.sequences?.dc) || 0),
-        },
-        updatedAt: Number(parsed?.updatedAt) || Date.now(),
-      };
+      return normalizeState(parsed);
     } catch (err) {
       console.error("Vercel Blob read error:", err);
       return { ...EMPTY_STATE };
@@ -67,18 +89,7 @@ async function readState(): Promise<CloudWorkspaceState> {
   // Local dev fallback when BLOB_READ_WRITE_TOKEN is not set locally
   try {
     const raw = await fs.readFile(LOCAL_FALLBACK_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    return {
-      companies: Array.isArray(parsed?.companies) ? parsed.companies : [],
-      templates: Array.isArray(parsed?.templates) ? parsed.templates : [],
-      documents: Array.isArray(parsed?.documents) ? parsed.documents : [],
-      sequences: {
-        quotation: Math.max(0, Number(parsed?.sequences?.quotation) || 0),
-        invoice: Math.max(0, Number(parsed?.sequences?.invoice) || 0),
-        dc: Math.max(0, Number(parsed?.sequences?.dc) || 0),
-      },
-      updatedAt: Number(parsed?.updatedAt) || Date.now(),
-    };
+    return normalizeState(JSON.parse(raw));
   } catch {
     return { ...EMPTY_STATE };
   }
@@ -87,13 +98,30 @@ async function readState(): Promise<CloudWorkspaceState> {
 async function writeState(state: CloudWorkspaceState): Promise<void> {
   const payload = JSON.stringify(state);
   if (hasBlobToken()) {
-    await put(BLOB_PATH, payload, {
+    const ts = state.updatedAt || Date.now();
+    const rand = Math.random().toString(36).slice(2, 8);
+    const versionedPath = `${BLOB_PREFIX}-${ts}-${rand}.json`;
+
+    const created = await put(versionedPath, payload, {
       access: "public",
       contentType: "application/json",
       addRandomSuffix: false,
-      allowOverwrite: true,
+      allowOverwrite: false,
       cacheControlMaxAge: 0,
     });
+
+    // Clean up older snapshots so the store stays lean without blocking or risking data loss
+    try {
+      const existing = await list({ prefix: BLOB_PREFIX, limit: 100 });
+      const staleUrls = existing.blobs
+        .filter((b) => b.url !== created.url)
+        .map((b) => b.url);
+      if (staleUrls.length > 0) {
+        await del(staleUrls);
+      }
+    } catch (cleanupErr) {
+      console.warn("Non-fatal blob cleanup warning:", cleanupErr);
+    }
     return;
   }
 
@@ -118,7 +146,15 @@ export async function GET() {
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
-    const current = await readState();
+
+    // Only read existing state if the request is a partial patch
+    const isFullSnapshot =
+      Array.isArray(body?.companies) &&
+      Array.isArray(body?.templates) &&
+      Array.isArray(body?.documents);
+
+    const current = isFullSnapshot ? EMPTY_STATE : await readState();
+    const now = Date.now();
 
     const nextState: CloudWorkspaceState = {
       companies: Array.isArray(body?.companies)
@@ -143,7 +179,7 @@ export async function PUT(request: NextRequest) {
             dc: Math.max(0, Number(body.sequences.dc) || current.sequences.dc),
           }
         : current.sequences,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
 
     await writeState(nextState);
@@ -152,6 +188,11 @@ export async function PUT(request: NextRequest) {
       {
         ok: true,
         updatedAt: nextState.updatedAt,
+        counts: {
+          companies: nextState.companies.length,
+          templates: nextState.templates.length,
+          documents: nextState.documents.length,
+        },
         cloudEnabled: hasBlobToken(),
       },
       {
@@ -172,7 +213,7 @@ export async function PUT(request: NextRequest) {
 export async function DELETE() {
   try {
     if (hasBlobToken()) {
-      const result = await list({ prefix: BLOB_PATH, limit: 10 });
+      const result = await list({ prefix: BLOB_PREFIX, limit: 100 });
       if (result.blobs.length > 0) {
         await del(result.blobs.map((b) => b.url));
       }

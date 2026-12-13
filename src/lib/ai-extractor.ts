@@ -1,15 +1,172 @@
 import { DEFAULT_CURRENCIES } from "./math-engine";
 
+const WORD_NUMBERS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  dozen: 12,
+};
+
+function normalizeSpokenNumbers(input: string): string {
+  // Replace standalone spoken quantity words like "two motors" -> "2 motors"
+  return input.replace(
+    /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|dozen)\b/gi,
+    (m) => {
+      const val = WORD_NUMBERS[m.toLowerCase()];
+      return val !== undefined ? String(val) : m;
+    }
+  );
+}
+
+function parseAmount(str: string): number {
+  if (!str) return 0;
+  const clean = str.toLowerCase().replace(/,/g, "").trim();
+  if (clean.includes("crore")) {
+    return (parseFloat(clean.replace(/[^0-9.]/g, "")) || 0) * 10000000;
+  }
+  if (clean.includes("lakh") || clean.includes("lac")) {
+    return (parseFloat(clean.replace(/[^0-9.]/g, "")) || 0) * 100000;
+  }
+  if (clean.includes("thousand") || /\dk\b/i.test(clean) || clean.endsWith("k")) {
+    return (parseFloat(clean.replace(/[^0-9.]/g, "")) || 0) * 1000;
+  }
+  return parseFloat(clean.replace(/[^0-9.]/g, "")) || 0;
+}
+
+const UNIT_PATTERN =
+  "pcs|pieces?|units?|nos?|meters?|mtrs?|m|kg|kgs?|grams?|hours?|hrs?|sets?|bags?|boxes?|rolls?|feet|ft|sqft|liters?|ltrs?|pairs?|packs?|cartons?";
+
+interface ParsedItemCandidate {
+  description: string;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+}
+
+function parseItemFromSegment(rawSegment: string): ParsedItemCandidate | null {
+  const seg = rawSegment
+    .replace(/^(?:and|plus|with|add|also)\s+/i, "")
+    .replace(/\b(?:each|per\s+unit|per\s+piece|per\s+pcs|only|rupees?|pkr|rs\.?)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!seg || seg.length < 2) return null;
+
+  // Skip segments that are clearly metadata (tax, discount, attention, customer, date)
+  if (
+    /^(?:att(?:n|ention)?|to|for|customer|client|buyer|company|designation|date|valid|tax|gst|discount|note|vehicle|driver|serial)\b/i.test(
+      seg
+    )
+  ) {
+    return null;
+  }
+
+  const priceToken =
+    "(?:rs\\.?|₨|\\$|pkr)?\\s*([0-9][0-9,]*(?:\\.[0-9]+)?(?:\\s*(?:k|thousand|lakh|lac|crore))?)";
+
+  // Pattern 1: "<qty> [unit] [of] <desc> (at|@|for|rate|price|cost|=|-) <price>"
+  const p1 = seg.match(
+    new RegExp(
+      `^(\\d+(?:\\.\\d+)?)\\s*(?:x\\s*)?(${UNIT_PATTERN})?\\s*(?:of\\s+)?(.+?)\\s*(?:at|@|for|rate|price|cost|=|-)\\s*${priceToken}$`,
+      "i"
+    )
+  );
+  if (p1) {
+    const qty = parseFloat(p1[1]) || 1;
+    const unit = (p1[2] || "pcs").toLowerCase();
+    const desc = p1[3].trim();
+    const price = parseAmount(p1[4]);
+    if (desc.length > 1 && price > 0) {
+      return { description: desc, quantity: qty, unit, unitPrice: price };
+    }
+  }
+
+  // Pattern 2: "<qty> [unit] <desc> <price>" (no "at" word — very common in voice & quick typing!)
+  // e.g. "2 Motors 18500", "5 pcs Copper Cable 1200"
+  const p2 = seg.match(
+    new RegExp(
+      `^(\\d+(?:\\.\\d+)?)\\s*(?:x\\s*)?(${UNIT_PATTERN})?\\s*(?:of\\s+)?([A-Za-z][A-Za-z0-9\\s\\-_"/'().&]+?)\\s+${priceToken}$`,
+      "i"
+    )
+  );
+  if (p2) {
+    const qty = parseFloat(p2[1]) || 1;
+    const unit = (p2[2] || "pcs").toLowerCase();
+    const desc = p2[3].trim();
+    const price = parseAmount(p2[4]);
+    if (desc.length > 1 && price > 0) {
+      return { description: desc, quantity: qty, unit, unitPrice: price };
+    }
+  }
+
+  // Pattern 3: "<desc> <qty> [unit] (at|@|rate|=)? <price>"
+  // e.g. "Motors 2 pcs 18500", "AC Motor x 2 = 18500"
+  const p3 = seg.match(
+    new RegExp(
+      `^([A-Za-z][A-Za-z0-9\\s\\-_"/'().&]+?)\\s+(?:x\\s*)?(\\d+(?:\\.\\d+)?)\\s*(${UNIT_PATTERN})?\\s*(?:at|@|for|rate|price|=|-)?\\s*${priceToken}$`,
+      "i"
+    )
+  );
+  if (p3) {
+    const desc = p3[1].trim();
+    const qty = parseFloat(p3[2]) || 1;
+    const unit = (p3[3] || "pcs").toLowerCase();
+    const price = parseAmount(p3[4]);
+    if (desc.length > 1 && price > 0) {
+      return { description: desc, quantity: qty, unit, unitPrice: price };
+    }
+  }
+
+  // Pattern 4: "<desc> (at|@|rate|=|-)? <price>" (qty defaults to 1)
+  // e.g. "AC Motor 18500", "Motor Rewinding at 25000"
+  const p4 = seg.match(
+    new RegExp(
+      `^([A-Za-z][A-Za-z0-9\\s\\-_"/'().&]+?)\\s*(?:at|@|for|rate|price|cost|=|-|\\s)\\s*${priceToken}$`,
+      "i"
+    )
+  );
+  if (p4) {
+    const desc = p4[1].trim();
+    const price = parseAmount(p4[2]);
+    if (desc.length > 1 && price > 0) {
+      return { description: desc, quantity: 1, unit: "pcs", unitPrice: price };
+    }
+  }
+
+  return null;
+}
+
 /**
  * Deterministic Conversational Smart Parser (runs identically on Server & Client)
- * Extracts or modifies Complete Set data (Quotation + Tax Invoice + DC Challan)
+ * Handles natural voice dictation and quick typing for Customer, ATT, Items, Tax, Discount, Currency & Edits.
  */
 export function fallbackConversationalExtraction(
-  prompt: string,
+  rawPrompt: string,
   companyContext: any,
   currentDoc: any
 ) {
-  const lower = (prompt || "").toLowerCase();
+  const prompt = normalizeSpokenNumbers((rawPrompt || "").trim());
+  const lower = prompt.toLowerCase();
 
   const defaultSerial = `${new Date().getFullYear()}-0001`;
   const activeSerial = currentDoc?.serialNumber || defaultSerial;
@@ -27,77 +184,50 @@ export function fallbackConversationalExtraction(
     company: { ...(currentDoc?.company || companyContext || {}) },
     client: {
       ...(currentDoc?.client || {
-        name: "Millat Engineering Works",
-        companyName: "Millat Engineering Works",
+        name: "",
+        companyName: "",
       }),
     },
     deliveryDetails: { ...(currentDoc?.deliveryDetails || {}) },
     items: currentDoc?.items ? currentDoc.items.map((it: any) => ({ ...it })) : [],
-    taxes: currentDoc?.taxes
-      ? currentDoc.taxes.map((t: any) => ({ ...t }))
-      : [{ name: "Sales Tax (GST)", rate: 18 }],
+    taxes: currentDoc?.taxes ? currentDoc.taxes.map((t: any) => ({ ...t })) : [],
     overallDiscountType: currentDoc?.overallDiscountType || "percent",
     overallDiscountValue: currentDoc?.overallDiscountValue || 0,
     shippingFee: currentDoc?.shippingFee || 0,
-    notes: currentDoc?.notes ?? "Rates are based on standard specifications.",
+    notes: currentDoc?.notes ?? "",
     termsAndConditions: currentDoc?.termsAndConditions
       ? [...currentDoc.termsAndConditions]
-      : ["Validity: 15 days from issuance date."],
+      : [],
+    _matched: false,
+    _changes: [] as string[],
   };
-
-  function parseAmount(str: string): number {
-    if (!str) return 0;
-    const clean = str.toLowerCase().replace(/,/g, "").trim();
-    if (clean.includes("lakh") || clean.includes("lac")) {
-      return (parseFloat(clean.replace(/[^0-9.]/g, "")) || 0) * 100000;
-    }
-    if (clean.includes("thousand") || clean.includes("k")) {
-      return (parseFloat(clean.replace(/[^0-9.]/g, "")) || 0) * 1000;
-    }
-    if (clean.includes("crore")) {
-      return (parseFloat(clean.replace(/[^0-9.]/g, "")) || 0) * 10000000;
-    }
-    return parseFloat(clean.replace(/[^0-9.]/g, "")) || 0;
-  }
-
-  // --- 0. SERIAL NUMBER & DELIVERY DETAILS DETECTION ---
-  const serialMatch = prompt.match(
-    /serial\s*(?:number|no|#)?\s*(?:to|as|is|:)?\s*([A-Za-z0-9-]+)/i
-  );
-  if (serialMatch) {
-    result.serialNumber = serialMatch[1].trim();
-  }
-
-  const vehicleMatch = prompt.match(
-    /vehicle\s*(?:number|no|#)?\s*(?:to|as|is|:)?\s*([A-Za-z0-9-]+)(?:,|\.|\s+and|$)/i
-  );
-  if (vehicleMatch) {
-    result.deliveryDetails.vehicleNo = vehicleMatch[1].trim();
-  }
-
-  const driverMatch = prompt.match(
-    /driver\s*(?:name)?\s*(?:to|as|is|:)?\s*([A-Za-z\s]+?)(?:,|\.|\s+and|$)/i
-  );
-  if (driverMatch) {
-    result.deliveryDetails.driverName = driverMatch[1].trim();
-  }
 
   // --- 1. CURRENCY DETECTION ---
   if (lower.includes("dollar") || lower.includes("usd") || lower.includes("$")) {
     result.currency = DEFAULT_CURRENCIES.USD;
-  } else if (lower.includes("rupee") || lower.includes("pkr")) {
-    result.currency = DEFAULT_CURRENCIES.PKR;
+    result._matched = true;
+    result._changes.push("currency USD");
   } else if (lower.includes("euro") || lower.includes("eur") || lower.includes("€")) {
     result.currency = DEFAULT_CURRENCIES.EUR;
+    result._matched = true;
+    result._changes.push("currency EUR");
   } else if (lower.includes("dirham") || lower.includes("aed")) {
     result.currency = DEFAULT_CURRENCIES.AED;
+    result._matched = true;
+    result._changes.push("currency AED");
   } else if (lower.includes("riyal") || lower.includes("sar")) {
     result.currency = DEFAULT_CURRENCIES.SAR;
+    result._matched = true;
+    result._changes.push("currency SAR");
   } else if (lower.includes("pound") || lower.includes("gbp") || lower.includes("£")) {
     result.currency = DEFAULT_CURRENCIES.GBP;
+    result._matched = true;
+    result._changes.push("currency GBP");
+  } else if (lower.includes("rupee") || lower.includes("pkr")) {
+    result.currency = DEFAULT_CURRENCIES.PKR;
   }
 
-  // Tax & discount updates apply in BOTH creation and modification modes
+  // --- 2. TAX & DISCOUNT ---
   if (
     lower.includes("remove tax") ||
     lower.includes("no tax") ||
@@ -105,14 +235,17 @@ export function fallbackConversationalExtraction(
     lower.includes("0% tax")
   ) {
     result.taxes = [];
+    result._matched = true;
+    result._changes.push("removed tax");
   } else {
     const taxMatch = prompt.match(
-      /(\d+(?:\.\d+)?)\s*%\s*(?:sales\s*)?(?:tax|gst)|(?:tax|gst)\s*(?:to|as|rate)?\s*(\d+(?:\.\d+)?)\s*%/i
+      /(\d+(?:\.\d+)?)\s*%\s*(?:sales\s*)?(?:tax|gst)|(?:tax|gst)\s*(?:to|as|rate|is|:)?\s*(\d+(?:\.\d+)?)\s*%/i
     );
     if (taxMatch) {
-      result.taxes = [
-        { name: "Sales Tax (GST)", rate: parseFloat(taxMatch[1] || taxMatch[2]) },
-      ];
+      const rate = parseFloat(taxMatch[1] || taxMatch[2]);
+      result.taxes = [{ id: `tax_${Date.now()}`, name: "Sales Tax", rate, amount: 0 }];
+      result._matched = true;
+      result._changes.push(`${rate}% tax`);
     }
   }
 
@@ -122,205 +255,206 @@ export function fallbackConversationalExtraction(
     lower.includes("0% discount")
   ) {
     result.overallDiscountValue = 0;
+    result._matched = true;
+    result._changes.push("removed discount");
   } else {
     const discMatch = prompt.match(
-      /(\d+(?:\.\d+)?)\s*%\s*discount|discount\s*(?:to|as|rate)?\s*(\d+(?:\.\d+)?)\s*%/i
+      /(\d+(?:\.\d+)?)\s*%\s*discount|discount\s*(?:to|as|rate|is|:)?\s*(\d+(?:\.\d+)?)\s*%/i
     );
     if (discMatch) {
+      const disc = parseFloat(discMatch[1] || discMatch[2]);
       result.overallDiscountType = "percent";
-      result.overallDiscountValue = parseFloat(discMatch[1] || discMatch[2]);
+      result.overallDiscountValue = disc;
+      result._matched = true;
+      result._changes.push(`${disc}% discount`);
     }
   }
 
-  const isCreationIntent =
-    /(?:make|create|generate|prepare)\s+(?:a\s+)?(?:complete\s+set|set|quotation|quote|invoice|bill|dc|delivery\s+challan|challan)/i.test(
-      prompt
-    );
+  // --- 3. ATTENTION (ATT:) & DESIGNATION ---
+  const attMatch = prompt.match(
+    /\b(?:att(?:n|ention)?|contact(?:\s+person)?)\s*(?::|is|to)?\s*((?:mr\.?|mrs\.?|ms\.?|engr\.?|dr\.?)?\s*[A-Za-z][A-Za-z.\s]{1,35}?)(?=,|;|\.|\n|\b(?:designation|manager|engineer|director|\d)\b|$)/i
+  );
+  if (attMatch && attMatch[1].trim().length > 1) {
+    result.client.contactPerson = attMatch[1].trim();
+    result._matched = true;
+    result._changes.push(`ATT: ${result.client.contactPerson}`);
+  }
 
-  const isModification =
-    !isCreationIntent &&
-    (lower.includes("change") ||
-      lower.includes("update") ||
-      lower.includes("remove") ||
-      lower.includes("delete") ||
-      lower.includes("set ") ||
-      lower.includes("modify") ||
-      lower.includes("replace") ||
-      lower.startsWith("add "));
+  const desigMatch = prompt.match(
+    /\b(?:designation|title)\s*(?::|is|to)?\s*([A-Za-z][A-Za-z\s/&]{1,35}?)(?=,|;|\.|\n|\d|$)/i
+  );
+  if (desigMatch && desigMatch[1].trim().length > 1) {
+    result.client.designation = desigMatch[1].trim();
+    result._matched = true;
+    result._changes.push(`designation ${result.client.designation}`);
+  }
 
-  if (isModification && currentDoc) {
-    const compNameMatch = prompt.match(
-      /(?:change|update|set)\s+(?:the\s+)?company\s*(?:name)?\s*(?:from\s+[A-Za-z0-9\s&]+\s+)?(?:to|as|is)\s+([A-Za-z0-9\s&]+?)(?:\.|$|,|\s+and|\s+remove|\s+change)/i
-    );
-    if (
-      compNameMatch &&
-      !compNameMatch[1].toLowerCase().includes("address") &&
-      !compNameMatch[1].toLowerCase().includes("plot")
-    ) {
-      result.company.name = compNameMatch[1].trim();
-    }
+  // --- 4. CUSTOMER / COMPANY NAME EXTRACTION ---
+  let workingPromptForItems = prompt;
 
-    const plotChange = prompt.match(
-      /(?:plot|street|office|house|unit)\s*(?:number|no|#)?\s*(?:from\s+\w+\s+)?(?:to\s+|is\s+)?(\d+[A-Za-z0-9\s,-]*)/i
+  // Strip out att / designation / tax / discount clauses before scanning for items
+  workingPromptForItems = workingPromptForItems
+    .replace(
+      /\b(?:att(?:n|ention)?|contact(?:\s+person)?)\s*(?::|is|to)?\s*(?:mr\.?|mrs\.?|ms\.?|engr\.?|dr\.?)?\s*[A-Za-z][A-Za-z.\s]{1,35}?(?=,|;|\.|\n|\b(?:designation|\d)\b|$)/gi,
+      " "
+    )
+    .replace(/\b(?:designation|title)\s*(?::|is|to)?\s*[A-Za-z][A-Za-z\s/&]{1,35}?(?=,|;|\.|\n|\d|$)/gi, " ")
+    .replace(/(\d+(?:\.\d+)?)\s*%\s*(?:sales\s*)?(?:tax|gst|discount)/gi, " ")
+    .replace(/(?:tax|gst|discount)\s*(?:to|as|rate|is|:)?\s*(\d+(?:\.\d+)?)\s*%/gi, " ");
+
+  let extractedClientName = "";
+
+  // Case A: Explicit prefix "Hanif Textile: 2 Motors 18500..."
+  const colonPrefix = prompt.match(
+    /^(?:(?:make|create|prepare|generate)\s+(?:a\s+)?(?:quotation|quote|invoice|bill|challan|dc|set)\s+(?:for|to)\s+)?([A-Za-z][A-Za-z0-9\s&.'()-]{1,45}?)\s*:\s*(.+)$/i
+  );
+  if (
+    colonPrefix &&
+    !/^(?:att|attn|attention|date|note|tax|discount|items?)$/i.test(
+      colonPrefix[1].trim()
+    )
+  ) {
+    extractedClientName = colonPrefix[1].trim();
+    workingPromptForItems = colonPrefix[2].trim();
+  }
+
+  // Case B: "for Hanif Textile ..." / "customer Hanif Textile ..." / "change customer to Hanif Textile"
+  if (!extractedClientName) {
+    const forMatch = prompt.match(
+      /(?:(?:change|update|set)\s+)?(?:for|to|client|customer|buyer|company)\s+(?:name\s+)?(?:to\s+|is\s+|:\s*)?([A-Za-z][A-Za-z0-9\s&.'-]{1,45}?)(?::|,|;|\.|\n|\s+(?:att|attn|attention|with|having|add|and\s+\d|\d)|$)/i
     );
-    if (plotChange) {
-      const newPlot = plotChange[1].trim();
-      if (result.company.address) {
-        result.company.address = result.company.address.replace(
-          /plot\s*\d+/i,
-          `Plot ${newPlot}`
-        );
-      } else {
-        result.company.address = `Plot ${newPlot}, Industrial Area, Lahore`;
-      }
+    if (forMatch && forMatch[1].trim().length > 1) {
+      const candidate = forMatch[1].trim();
       if (
-        result.client.address &&
-        (lower.includes("client") || lower.includes("buyer"))
+        !/^(?:me|us|this|that|document|quotation|invoice|challan|dc|set|today|tomorrow)$/i.test(
+          candidate
+        )
       ) {
-        result.client.address = result.client.address.replace(
-          /plot\s*\d+/i,
-          `Plot ${newPlot}`
-        );
+        extractedClientName = candidate;
+        workingPromptForItems = workingPromptForItems.replace(forMatch[0], " ");
       }
     }
+  }
 
-    const addressMatch = prompt.match(
-      /(?:change|update|set)\s+(?:company\s+|client\s+)?address\s+(?:to|as)\s+([A-Za-z0-9\s,-]+?)(?:\.|$|,|\s+and)/i
-    );
-    if (addressMatch) {
-      if (lower.includes("client") || lower.includes("buyer")) {
-        result.client.address = addressMatch[1].trim();
-      } else {
-        result.company.address = addressMatch[1].trim();
-      }
+  // Case C: First comma/newline segment has no numbers -> e.g. "Hanif Textile, 2 Motors 18500, 4 Coils 4200"
+  if (!extractedClientName) {
+    const firstChunk = prompt.split(/[,;\n]/)[0]?.trim() || "";
+    const hasRest = prompt.split(/[,;\n]/).length > 1;
+    if (
+      hasRest &&
+      firstChunk.length >= 2 &&
+      firstChunk.length <= 48 &&
+      !/\d/.test(firstChunk) &&
+      !/^(?:add|change|update|remove|delete|set|make|create|no\s+tax|no\s+discount)/i.test(
+        firstChunk
+      )
+    ) {
+      extractedClientName = firstChunk
+        .replace(/^(?:for|to|customer|client)\s+/i, "")
+        .trim();
+      workingPromptForItems = prompt.slice(prompt.indexOf(firstChunk) + firstChunk.length + 1);
     }
+  }
 
+  if (extractedClientName) {
+    result.client.name = extractedClientName;
+    result.client.companyName = extractedClientName;
+    result._matched = true;
+    result._changes.push(`customer "${extractedClientName}"`);
+  }
+
+  // --- 5. DATE UPDATES ---
+  const dateMatch = prompt.match(
+    /(?:change|update|set)?\s*(?:issue\s+)?date\s*(?:to|as|is|:)?\s*([0-9]{4}-[0-9]{2}-[0-9]{2}|today|tomorrow)/i
+  );
+  if (dateMatch) {
+    if (dateMatch[1].toLowerCase() === "today") {
+      result.issueDate = new Date().toISOString().split("T")[0];
+    } else if (dateMatch[1].toLowerCase() === "tomorrow") {
+      result.issueDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
+        .toISOString()
+        .split("T")[0];
+    } else {
+      result.issueDate = dateMatch[1];
+    }
+    result._matched = true;
+    result._changes.push(`date ${result.issueDate}`);
+  }
+
+  // --- 6. ITEM EXTRACTION (Supports multiple items with commas, "and", "+", newlines, with or without "at") ---
+  const isAppendMode = /^\s*add\s+/i.test(prompt) && !extractedClientName;
+
+  // Split candidate text into item segments cleanly
+  const segments = workingPromptForItems
+    .replace(/\s+(?:and|&|\+)\s+(?=\d|[A-Za-z]+\s+\d)/gi, " | ")
+    .split(/[,;\n|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const parsedItems: ParsedItemCandidate[] = [];
+  for (const seg of segments) {
+    const parsed = parseItemFromSegment(seg);
+    if (parsed) {
+      parsedItems.push(parsed);
+    }
+  }
+
+  // Fallback: handle single-item price edit like "change rate to 25000" or "update price to 15k"
+  if (parsedItems.length === 0) {
     const priceChange = prompt.match(
-      /(?:amount|price|rate|cost|total)\s*(?:of\s+first\s+item\s+|from\s+[\w\s,.]+?\s+)?(?:to|is|as)\s*(?:rs\.?|₨|\$|pkr)?\s*([0-9,.]+(?:\s*k|\s*thousand|\s*lakh|\s*lac)?)/i
+      /(?:amount|price|rate|cost)\s*(?:to|is|as|:)?\s*(?:rs\.?|₨|\$|pkr)?\s*([0-9,.]+(?:\s*(?:k|thousand|lakh|lac))?)/i
     );
-    if (priceChange) {
+    if (priceChange && result.items.length > 0) {
       const newPrice = parseAmount(priceChange[1]);
-      if (newPrice > 0 && result.items.length > 0) {
+      if (newPrice > 0) {
         result.items[0] = {
           ...result.items[0],
           unitPrice: newPrice,
           total: (result.items[0].quantity || 1) * newPrice,
         };
+        result._matched = true;
+        result._changes.push(`rate ${newPrice}`);
       }
     }
-
-    const clientNameMatch = prompt.match(
-      /(?:change|update|set)\s+(?:client|buyer|customer)\s*(?:name|company)?\s*(?:to|as)\s+([A-Za-z0-9\s&]+?)(?:\.|$|,|\s+and)/i
-    );
-    if (clientNameMatch) {
-      result.client.name = clientNameMatch[1].trim();
-      result.client.companyName = clientNameMatch[1].trim();
-    }
-
-    const dateMatch = prompt.match(
-      /(?:change|update|set)\s+(?:issue\s+)?date\s+(?:to|as)\s+([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}|today|tomorrow)/i
-    );
-    if (dateMatch) {
-      if (dateMatch[1].toLowerCase() === "today") {
-        result.issueDate = new Date().toISOString().split("T")[0];
-      } else if (dateMatch[1].toLowerCase() === "tomorrow") {
-        result.issueDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
-          .toISOString()
-          .split("T")[0];
-      } else {
-        result.issueDate = dateMatch[1];
-      }
-    }
-
-    const validityMatch = prompt.match(
-      /valid(?:ity)?\s*(?:to|as|for)?\s*(\d+)\s*days/i
-    );
-    if (validityMatch) {
-      result.validUntil = new Date(
-        Date.now() + parseInt(validityMatch[1], 10) * 24 * 60 * 60 * 1000
-      )
-        .toISOString()
-        .split("T")[0];
-    }
-
-    const itemAddMatch = prompt.match(
-      /add\s+(\d+(?:\.\d+)?)\s*(pcs|units?|meters?|kg|hours?|sets?|bags?|nos?|sqft)?\s*(?:of\s+)?([A-Za-z0-9\s\-_"'/().]+?)\s*(?:at|@|for|rate|price|cost)\s*(?:rs\.?|₨|\$|pkr)?\s*([0-9,.]+(?:\s*k|\s*thousand|\s*lakh|\s*lac)?)/i
-    );
-    if (itemAddMatch) {
-      const qty = parseFloat(itemAddMatch[1]) || 1;
-      const unit = itemAddMatch[2] || "pcs";
-      const desc = itemAddMatch[3].trim();
-      const price = parseAmount(itemAddMatch[4]);
-      if (desc && price > 0) {
-        result.items.push({
-          id: `item_${Date.now()}`,
-          serialNo: result.items.length + 1,
-          itemCode: `SN-${(result.items.length + 1).toString().padStart(3, "0")}`,
-          description: desc,
-          specification: "",
-          quantity: qty,
-          unit: unit.replace(/s$/, ""),
-          unitPrice: price,
-          discountPercent: 0,
-          total: qty * price,
-          remarks: "Delivered in Good Order",
-        });
-      }
-    }
-
-    return result;
-  }
-
-  // --- BRAND NEW COMPLETE SET (QUOTATION + INVOICE + DC) CREATION MODE ---
-  if (lower.includes("challan") || /\bdc\b/.test(lower)) {
-    result.type = "dc";
-  } else if (lower.includes("invoice") || lower.includes("bill")) {
-    result.type = "invoice";
   } else {
-    result.type = "quotation";
-  }
+    const formattedNewItems = parsedItems.map((it, idx) => ({
+      id: `item_${idx + 1}_${Date.now()}`,
+      serialNo: idx + 1,
+      itemCode: "",
+      description: it.description,
+      specification: "",
+      quantity: it.quantity,
+      unit: it.unit === "pcs" ? "pcs" : it.unit.replace(/s$/, ""),
+      unitPrice: it.unitPrice,
+      discountPercent: 0,
+      total: it.quantity * it.unitPrice,
+      remarks: "",
+    }));
 
-  const clientMatch = prompt.match(
-    /(?:for|to|client|customer)\s+([A-Za-z0-9\s&]+?)(?::|,|\.|\s+with|\s+having|\s+add|\s+valid|\s+date|\s+\d|$)/i
-  );
-  if (clientMatch && clientMatch[1].trim().length > 2) {
-    result.client.name = clientMatch[1].trim();
-    result.client.companyName = clientMatch[1].trim();
-  }
-
-  const newItems: any[] = [];
-  const itemRegex =
-    /(?:add\s+)?(\d+(?:\.\d+)?)\s*(pcs|units?|meters?|kg|hours?|sets?|bags?|nos?|sqft)?\s*(?:of\s+)?([A-Za-z0-9\s\-_"'/().]+?)\s*(?:at|@|for|rate|price|cost)\s*(?:rs\.?|₨|\$|pkr)?\s*([0-9,.]+(?:\s*k|\s*thousand|\s*lakh|\s*lac)?)/gi;
-
-  let match;
-  let index = 1;
-  while ((match = itemRegex.exec(prompt)) !== null) {
-    const qty = parseFloat(match[1]) || 1;
-    const unit = match[2] || "pcs";
-    const desc = match[3].trim();
-    const price = parseAmount(match[4]);
-
-    if (desc.length > 1 && price > 0) {
-      newItems.push({
-        id: `item_${index}_${Date.now()}`,
-        serialNo: index,
-        itemCode: `SN-${index.toString().padStart(3, "0")}`,
-        description: desc,
-        specification: "",
-        quantity: qty,
-        unit: unit === "pcs" ? "pcs" : unit.replace(/s$/, ""),
-        unitPrice: price,
-        discountPercent: 0,
-        total: qty * price,
-        remarks: "Delivered in Good Order",
-      });
-      index++;
+    if (isAppendMode && result.items.length > 0) {
+      const existingNonEmpty = result.items.filter(
+        (x: any) => x.description?.trim() || Number(x.unitPrice) > 0
+      );
+      result.items = [...existingNonEmpty, ...formattedNewItems].map((x, i) => ({
+        ...x,
+        serialNo: i + 1,
+      }));
+    } else {
+      result.items = formattedNewItems;
     }
+
+    result._matched = true;
+    result._changes.push(
+      `${formattedNewItems.length} ${
+        formattedNewItems.length === 1 ? "item" : "items"
+      }`
+    );
   }
 
-  if (newItems.length > 0) {
-    result.items = newItems;
-  }
+  result._summary =
+    result._changes.length > 0
+      ? `Filled ${result._changes.join(", ")}`
+      : "";
 
   return result;
 }
