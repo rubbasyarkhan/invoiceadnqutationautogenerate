@@ -1703,6 +1703,16 @@ export async function parseDocxFile(
     };
   };
 
+  const isFloatingPageDecoration = (img: DocxEmbeddedImage): boolean => {
+    const w = img.widthPx || 0;
+    const h = img.heightPx || 0;
+    // Tall thin left/right page-edge accent bar (e.g. 17x1123)
+    if (w > 0 && w <= 36 && h >= 220) return true;
+    // Large square background watermark graphic (e.g. 348x348)
+    if (w >= 260 && h >= 260 && Math.abs(w - h) <= 45) return true;
+    return false;
+  };
+
   const buildExactVisualBlocks = (
     blocks: DocBlock[],
     isPreSection: boolean,
@@ -1712,13 +1722,16 @@ export async function parseDocxFile(
     blocks.forEach((b, idx) => {
       if (skipIndices?.has(idx)) return;
       if (b.kind === "p") {
+        const cleanImgs = (b.p.images || []).filter(
+          (im) => !isFloatingPageDecoration(im)
+        );
         const hasText = Boolean(b.p.text?.trim());
-        const hasImgs = Boolean(b.p.images?.length);
+        const hasImgs = cleanImgs.length > 0;
         if (!hasText && !hasImgs && !b.p.hasBottomBorder && !b.p.bgColor) return;
         out.push({
           kind: "p",
           p: toVisualParagraph(
-            b.p,
+            { ...b.p, images: cleanImgs },
             `vb_${isPreSection ? "pre" : "post"}_p_${idx}`,
             isPreSection,
             idx
@@ -1758,22 +1771,51 @@ export async function parseDocxFile(
                       } as XmlParagraph,
                     ];
 
-              const visualParas = rawParas
+              const filteredRawParas = rawParas
+                .map((cp) => ({
+                  ...cp,
+                  images: (cp.images || []).filter(
+                    (im) => !isFloatingPageDecoration(im)
+                  ),
+                }))
                 .filter(
                   (cp) =>
                     Boolean(cp.text?.trim()) ||
                     Boolean(cp.images?.length) ||
                     Boolean(cp.hasBottomBorder)
-                )
-                .map((cp, pIdx) =>
-                  toVisualParagraph(
-                    cp,
-                    `vb_${isPreSection ? "pre" : "post"}_t${idx}_r${rIdx}_c${cIdx}_p${pIdx}`,
-                    isPreSection,
-                    idx,
-                    cell.bgColor
-                  )
                 );
+
+              const mappedParas = filteredRawParas.map((cp, pIdx) =>
+                toVisualParagraph(
+                  cp,
+                  `vb_${isPreSection ? "pre" : "post"}_t${idx}_r${rIdx}_c${cIdx}_p${pIdx}`,
+                  isPreSection,
+                  idx,
+                  cell.bgColor
+                )
+              );
+
+              // Strip old sample value line immediately following a tokenized label in the same cell
+              // (e.g. "PROJECT: {{FIELD_project}}" followed by old sample "COIL STIPPING MACHINE")
+              const visualParas: DocxVisualParagraph[] = [];
+              for (let pIdx = 0; pIdx < mappedParas.length; pIdx++) {
+                const cur = mappedParas[pIdx];
+                const prev = visualParas[visualParas.length - 1];
+                if (
+                  isPreSection &&
+                  prev &&
+                  /\{\{(?:FIELD_[a-z0-9_]+|CLIENT_[A-Z_]+|PROJECT)\}\}\s*$/.test(
+                    prev.text
+                  ) &&
+                  cur.text &&
+                  !cur.text.includes(":") &&
+                  !cur.text.includes("{{") &&
+                  (!cur.images || cur.images.length === 0)
+                ) {
+                  continue;
+                }
+                visualParas.push(cur);
+              }
 
               return {
                 colSpan: cell.gridSpan > 1 ? cell.gridSpan : undefined,

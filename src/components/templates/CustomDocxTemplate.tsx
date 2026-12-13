@@ -1120,10 +1120,89 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
       });
   };
 
-  const renderVisualParagraph = (p: DocxVisualParagraph, insideCell = false) => {
+  const isFloatingPageDecoration = (img: DocxEmbeddedImage): boolean => {
+    const w = img.widthPx || 0;
+    const h = img.heightPx || 0;
+    if (w > 0 && w <= 36 && h >= 220) return true;
+    if (w >= 260 && h >= 260 && Math.abs(w - h) <= 45) return true;
+    return false;
+  };
+
+  const renderVisualParagraph = (
+    p: DocxVisualParagraph,
+    insideCell = false,
+    isPostSection = false
+  ) => {
     const resolved = resolveVisualText(p.text);
-    const hasImgs = Boolean(p.images && p.images.length > 0);
+    const visibleImages = (p.images || []).filter(
+      (im) => !isFloatingPageDecoration(im)
+    );
+    const hasImgs = visibleImages.length > 0;
     if (!resolved && !hasImgs && !p.hasBottomBorder && !p.bgColor) return null;
+
+    // If this is a post-table totals label row (Subtotal / Tax / Grand Total), render with live calculated amount!
+    if (isPostSection && insideCell && resolved) {
+      const lowerRes = resolved.toLowerCase();
+      if (/^sub\s*total\b/i.test(lowerRes)) {
+        return (
+          <div
+            key={p.id}
+            className="flex items-center justify-between gap-2 py-0.5 text-[10pt]"
+            style={{ color: p.textColor || "#0F172A" }}
+          >
+            <span>{resolved}</span>
+            <span className="font-mono font-semibold">
+              {formatCurrency(doc.subtotal, doc.currency)}
+            </span>
+          </div>
+        );
+      }
+      if (/^(?:sales\s*)?(?:tax|gst|vat)\b/i.test(lowerRes)) {
+        return (
+          <div
+            key={p.id}
+            className="flex items-center justify-between gap-2 py-0.5 text-[10pt]"
+            style={{ color: p.textColor || "#0F172A" }}
+          >
+            <span>{resolved}</span>
+            <span className="font-mono font-semibold">
+              {formatCurrency(doc.taxTotal, doc.currency)}
+            </span>
+          </div>
+        );
+      }
+      if (/^(?:grand\s*total|net\s*total|total\s*amount)\b/i.test(lowerRes)) {
+        return (
+          <div
+            key={p.id}
+            className="flex items-center justify-between gap-2 pt-1 mt-1 border-t font-bold text-[10.5pt]"
+            style={{
+              color: p.textColor || primaryColor,
+              borderColor: borderColor,
+            }}
+          >
+            <span>{resolved}</span>
+            <span className="font-mono">
+              {formatCurrency(doc.grandTotal, doc.currency)}
+            </span>
+          </div>
+        );
+      }
+      if (/^•?\s*note\s*:?\s*$/i.test(lowerRes) && (isDC ? doc.dcNotes : doc.notes)) {
+        return (
+          <div
+            key={p.id}
+            className="leading-snug"
+            style={{
+              fontSize: p.fontSizePt ? `${p.fontSizePt}pt` : "9.5pt",
+              color: p.textColor || "#0F172A",
+            }}
+          >
+            {resolved} {isDC ? doc.dcNotes : doc.notes}
+          </div>
+        );
+      }
+    }
 
     const alignClass =
       p.align === "center"
@@ -1132,10 +1211,24 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         ? "text-right"
         : "text-left";
 
+    const justifyClass =
+      p.align === "center"
+        ? "justify-center"
+        : p.align === "right"
+        ? "justify-end"
+        : "justify-start";
+
+    const areSmallInlineIcons =
+      hasImgs &&
+      Boolean(resolved) &&
+      visibleImages.every(
+        (im) => (im.widthPx || 0) <= 24 && (im.heightPx || 0) <= 24
+      );
+
     return (
       <div
         key={p.id}
-        className={`${alignClass} ${insideCell ? "leading-snug" : "my-1 leading-snug"}`}
+        className={`${alignClass} ${insideCell ? "leading-snug py-0.5" : "my-1 leading-snug"}`}
         style={{
           fontWeight: p.bold ? 700 : 400,
           fontStyle: p.italic ? "italic" : undefined,
@@ -1151,50 +1244,69 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
           border: p.hasBorder ? `1px solid ${borderColor}` : undefined,
         }}
       >
-        {hasImgs && (
-          <div
-            className={`flex flex-wrap items-center gap-2 ${
-              p.align === "center"
-                ? "justify-center"
-                : p.align === "right"
-                ? "justify-end"
-                : "justify-start"
-            } ${resolved ? "mb-1" : ""}`}
-          >
-            {p.images!.map((img, i) => (
+        {areSmallInlineIcons ? (
+          <div className={`inline-flex items-center gap-1.5 ${justifyClass} w-full`}>
+            {visibleImages.map((img, i) => (
               <img
                 key={i}
                 src={img.dataUrl}
-                alt="Template graphic"
-                className="object-contain"
+                alt=""
+                className="object-contain shrink-0"
                 style={{
-                  maxWidth: img.widthPx
-                    ? `${Math.min(img.widthPx, 680)}px`
-                    : img.isBanner
-                    ? "100%"
-                    : "140px",
-                  maxHeight: img.heightPx
-                    ? `${Math.min(img.heightPx, 180)}px`
-                    : img.isBanner
-                    ? "160px"
-                    : "72px",
-                  width: img.isBanner ? "100%" : "auto",
-                  height: "auto",
+                  width: `${Math.min(img.widthPx || 14, 18)}px`,
+                  height: `${Math.min(img.heightPx || 14, 18)}px`,
                 }}
               />
             ))}
+            <span className="whitespace-pre-wrap break-words">{resolved}</span>
           </div>
-        )}
-        {resolved && (
-          <span className="whitespace-pre-wrap break-words">{resolved}</span>
+        ) : (
+          <>
+            {hasImgs && (
+              <div
+                className={`flex flex-wrap items-center gap-2 ${justifyClass} ${
+                  resolved ? "mb-1" : ""
+                }`}
+              >
+                {visibleImages.map((img, i) => (
+                  <img
+                    key={i}
+                    src={img.dataUrl}
+                    alt="Template graphic"
+                    className="object-contain"
+                    style={{
+                      maxWidth: img.widthPx
+                        ? `${Math.min(img.widthPx, 680)}px`
+                        : img.isBanner
+                        ? "100%"
+                        : "140px",
+                      maxHeight: img.heightPx
+                        ? `${Math.min(img.heightPx, 160)}px`
+                        : img.isBanner
+                        ? "150px"
+                        : "72px",
+                      width: img.isBanner ? "100%" : "auto",
+                      height: "auto",
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {resolved && (
+              <span className="whitespace-pre-wrap break-words">{resolved}</span>
+            )}
+          </>
         )}
       </div>
     );
   };
 
-  const renderExactVisualBlock = (blk: DocxVisualBlock) => {
+  const renderExactVisualBlock = (
+    blk: DocxVisualBlock,
+    isPostSection = false
+  ) => {
     if (blk.kind === "p") {
-      return renderVisualParagraph(blk.p, false);
+      return renderVisualParagraph(blk.p, false, isPostSection);
     }
 
     const tblBorderCol = blk.borderColor || "#CBD5E1";
@@ -1225,7 +1337,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                   <td
                     key={cIdx}
                     colSpan={cell.colSpan}
-                    className="align-top px-2.5 py-1.5"
+                    className="align-middle px-2.5 py-1.5"
                     style={{
                       width: cell.widthPercent
                         ? `${cell.widthPercent}%`
@@ -1237,7 +1349,9 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                         : undefined,
                     }}
                   >
-                    {cell.paragraphs.map((cp) => renderVisualParagraph(cp, true))}
+                    {cell.paragraphs.map((cp) =>
+                      renderVisualParagraph(cp, true, isPostSection)
+                    )}
                   </td>
                 );
               })}
@@ -1252,6 +1366,21 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
     !bp.preserveExactFlow &&
     Array.isArray(bp.exactPreBlocks) &&
     bp.exactPreBlocks.length > 0;
+
+  const exactPostHasTotals =
+    useExactVisualBlocks &&
+    Array.isArray(bp.exactPostBlocks) &&
+    bp.exactPostBlocks.some(
+      (b) =>
+        b.kind === "tbl" &&
+        b.rows.some((r) =>
+          r.cells.some((c) =>
+            c.paragraphs.some((p) =>
+              /\b(?:grand\s*total|sub\s*total)\b/i.test(p.text || "")
+            )
+          )
+        )
+    );
 
   const hasDocTitleInPreFlow = Boolean(
     bp.preTableParagraphs?.some((p) => p.role === "doc-title")
@@ -1655,7 +1784,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
               </div>
             </div>
           </div>
-        ) : effectiveTotalsStyle === "summary-box" ? (
+        ) : effectiveTotalsStyle === "summary-box" && !exactPostHasTotals ? (
           <div className="grid grid-cols-12 gap-5 my-4 text-xs items-start">
             <div className="col-span-7 space-y-2.5">
               {theme.showAmountInWords && hasAnyEnteredItem && (
@@ -1832,7 +1961,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         bp.exactPostBlocks &&
         bp.exactPostBlocks.length > 0 ? (
           <div className="mt-4 space-y-2">
-            {bp.exactPostBlocks.map((blk) => renderExactVisualBlock(blk))}
+            {bp.exactPostBlocks.map((blk) => renderExactVisualBlock(blk, true))}
           </div>
         ) : (
           bp.postTableParagraphs &&
