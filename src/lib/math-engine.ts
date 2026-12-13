@@ -282,6 +282,15 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
     customFieldValues: doc.customFieldValues
       ? { ...doc.customFieldValues }
       : {},
+    hiddenTemplateBlockIds: doc.hiddenTemplateBlockIds
+      ? [...doc.hiddenTemplateBlockIds]
+      : [],
+    editedTemplateTexts: doc.editedTemplateTexts
+      ? { ...doc.editedTemplateTexts }
+      : {},
+    extraCustomFields: doc.extraCustomFields
+      ? doc.extraCustomFields.map((f) => ({ ...f }))
+      : [],
     status: doc.status || "draft",
     isCompleteSet: true,
     createdAt: doc.createdAt || Date.now(),

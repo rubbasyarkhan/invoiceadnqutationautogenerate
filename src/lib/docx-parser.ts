@@ -1863,7 +1863,7 @@ export async function parseDocxFile(
     tallFramedBodyBox ||
     totalsStyle === "standalone-amount-box";
 
-  const footerLines = footerBlocks
+  const rawFooterLines = footerBlocks
     .flatMap((b) =>
       b.kind === "p"
         ? [b.p.text]
@@ -1871,9 +1871,19 @@ export async function parseDocxFile(
             r.cells.map((c) => c.text).filter(Boolean).join("  •  ")
           )
     )
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0)
-    .slice(0, 3);
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l.length > 0);
+
+  const seenFooter = new Set<string>();
+  const footerLines: string[] = [];
+  for (const line of rawFooterLines) {
+    const key = line.toLowerCase();
+    if (!seenFooter.has(key)) {
+      seenFooter.add(key);
+      footerLines.push(line);
+    }
+  }
+  footerLines.splice(3);
 
   const blueprint: ImportedDocxBlueprint = {
     headingTitle,

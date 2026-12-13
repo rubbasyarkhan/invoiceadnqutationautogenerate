@@ -1137,17 +1137,65 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
     return false;
   };
 
+  const hiddenIds = React.useMemo(
+    () => new Set<string>(doc.hiddenTemplateBlockIds || []),
+    [doc.hiddenTemplateBlockIds]
+  );
+
+  const handleHideBlock = (blockId: string) => {
+    const next = Array.from(
+      new Set([...(doc.hiddenTemplateBlockIds || []), blockId])
+    );
+    commitUpdate({ hiddenTemplateBlockIds: next });
+  };
+
+  const handleEditBlockText = (blockId: string, newText: string) => {
+    commitUpdate({
+      editedTemplateTexts: {
+        ...(doc.editedTemplateTexts || {}),
+        [blockId]: newText,
+      },
+    });
+  };
+
   const renderVisualParagraph = (
     p: DocxVisualParagraph,
     insideCell = false,
     isPostSection = false
   ) => {
-    const resolved = resolveVisualText(p.text);
+    // Respect user-deleted lines/fields
+    if (hiddenIds.has(p.id)) return null;
+    const tokenKeyMatch = p.text.match(/\{\{FIELD_([a-z0-9_]+)\}\}/i);
+    if (tokenKeyMatch && hiddenIds.has(`field_${tokenKeyMatch[1].toLowerCase()}`)) {
+      return null;
+    }
+
+    // Hide VALIDITY line in Invoice & Delivery Challan (Quotation only!)
+    if (
+      !isPostSection &&
+      (isInvoice || isDC) &&
+      /^validity\s*:/i.test((p.text || "").trim())
+    ) {
+      return null;
+    }
+
+    const editedOverride = doc.editedTemplateTexts?.[p.id];
+    const resolved =
+      editedOverride !== undefined ? editedOverride : resolveVisualText(p.text);
     const visibleImages = (p.images || []).filter(
       (im) => !isFloatingPageDecoration(im)
     );
     const hasImgs = visibleImages.length > 0;
     if (!resolved && !hasImgs && !p.hasBottomBorder && !p.bgColor) return null;
+
+    // Hide empty "• Note:" line automatically when user hasn't typed a note
+    if (
+      isPostSection &&
+      /^•?\s*note\s*:?\s*$/i.test(resolved.trim()) &&
+      !(isDC ? doc.dcNotes : doc.notes)?.trim()
+    ) {
+      return null;
+    }
 
     // If this is a post-table totals label row (Subtotal / Tax / Grand Total):
     // - On Quotation & Invoice: render live calculated currency amounts
@@ -1223,13 +1271,23 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         return (
           <div
             key={p.id}
-            className="leading-snug"
+            className="group relative leading-snug pr-5"
             style={{
               fontSize: p.fontSizePt ? `${p.fontSizePt}pt` : "9.5pt",
               color: p.textColor || "#0F172A",
             }}
           >
             {resolved} {isDC ? doc.dcNotes : doc.notes}
+            {isEditable && (
+              <button
+                type="button"
+                onClick={() => handleHideBlock(p.id)}
+                title="Remove this line"
+                className="no-print opacity-0 group-hover:opacity-100 absolute right-0 top-0 w-4 h-4 rounded-full bg-rose-100 hover:bg-rose-600 text-rose-600 hover:text-white text-[10px] font-bold flex items-center justify-center transition"
+              >
+                ×
+              </button>
+            )}
           </div>
         );
       }
@@ -1256,10 +1314,18 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         (im) => (im.widthPx || 0) <= 24 && (im.heightPx || 0) <= 24
       );
 
+    const isDarkBg = Boolean(p.bgColor && isDarkHex(p.bgColor));
+    const canDeleteLine =
+      isEditable &&
+      !p.text.includes("{{DOC_TITLE}}") &&
+      !hasImgs;
+
     return (
       <div
         key={p.id}
-        className={`${alignClass} ${insideCell ? "leading-snug py-0.5" : "my-1 leading-snug"}`}
+        className={`group relative ${alignClass} ${
+          insideCell ? "leading-snug py-0.5" : "my-1 leading-snug"
+        }`}
         style={{
           fontWeight: p.bold ? 700 : 400,
           fontStyle: p.italic ? "italic" : undefined,
@@ -1275,6 +1341,17 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
           border: p.hasBorder ? `1px solid ${borderColor}` : undefined,
         }}
       >
+        {canDeleteLine && (
+          <button
+            type="button"
+            onClick={() => handleHideBlock(p.id)}
+            title="Remove this line from document"
+            className="no-print opacity-0 group-hover:opacity-100 absolute -right-1 top-0.5 z-10 w-4 h-4 rounded-full bg-rose-100 hover:bg-rose-600 text-rose-600 hover:text-white text-[10px] font-bold flex items-center justify-center transition shadow-xs"
+          >
+            ×
+          </button>
+        )}
+
         {areSmallInlineIcons ? (
           <div
             className={`inline-flex items-center gap-1.5 ${justifyClass} w-full ${
@@ -1293,7 +1370,16 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                 }}
               />
             ))}
-            <span className="whitespace-pre-wrap break-words">{resolved}</span>
+            <span
+              contentEditable={isEditable}
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                handleEditBlockText(p.id, e.currentTarget.textContent || "")
+              }
+              className="whitespace-pre-wrap break-words editable-field"
+            >
+              {resolved}
+            </span>
           </div>
         ) : (
           <>
@@ -1327,49 +1413,65 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                 ))}
               </div>
             )}
-            {resolved && (() => {
-              const fieldPairMatch = p.text.match(
-                /^([^:]+:)\s*(\{\{(?:FIELD_([a-z0-9_]+)|PROJECT|CLIENT_[A-Z_]+|DOC_NO|DATE)\}\})$/i
-              );
-              const isDarkBg = Boolean(p.bgColor && isDarkHex(p.bgColor));
-              if (fieldPairMatch && !isDarkBg) {
-                const rawLabel = fieldPairMatch[1];
-                const resolvedValue = resolveVisualText(fieldPairMatch[2]);
-                const fieldKey = (fieldPairMatch[3] || "").toLowerCase();
-                const isProjectField =
-                  fieldKey === "project" || /^project\s*:$/i.test(rawLabel.trim());
+            {resolved &&
+              (() => {
+                const fieldPairMatch =
+                  editedOverride === undefined
+                    ? p.text.match(
+                        /^([^:]+:)\s*(\{\{(?:FIELD_([a-z0-9_]+)|PROJECT|CLIENT_[A-Z_]+|DOC_NO|DATE)\}\})$/i
+                      )
+                    : null;
+                if (fieldPairMatch && !isDarkBg) {
+                  const rawLabel = fieldPairMatch[1];
+                  const resolvedValue = resolveVisualText(fieldPairMatch[2]);
+                  const fieldKey = (fieldPairMatch[3] || "").toLowerCase();
+                  const isProjectField =
+                    fieldKey === "project" ||
+                    /^project\s*:$/i.test(rawLabel.trim());
 
-                if (isProjectField) {
+                  if (isProjectField) {
+                    return (
+                      <div className="space-y-0.5">
+                        <div>{rawLabel}</div>
+                        {resolvedValue && (
+                          <div
+                            className="whitespace-pre-wrap break-words font-bold"
+                            style={{ color: "#0F172A", fontSize: "10.5pt" }}
+                          >
+                            {resolvedValue}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
                   return (
-                    <div className="space-y-0.5">
-                      <div>{rawLabel}</div>
-                      {resolvedValue && (
-                        <div
-                          className="whitespace-pre-wrap break-words font-bold"
-                          style={{ color: "#0F172A", fontSize: "10.5pt" }}
-                        >
-                          {resolvedValue}
-                        </div>
-                      )}
-                    </div>
+                    <span className="whitespace-pre-wrap break-words">
+                      <span>{rawLabel} </span>
+                      <span style={{ color: "#0F172A", fontWeight: 600 }}>
+                        {resolvedValue}
+                      </span>
+                    </span>
                   );
                 }
-
                 return (
-                  <span className="whitespace-pre-wrap break-words">
-                    <span>{rawLabel} </span>
-                    <span style={{ color: "#0F172A", fontWeight: 600 }}>
-                      {resolvedValue}
-                    </span>
+                  <span
+                    contentEditable={isEditable && !p.text.includes("{{DOC_TITLE}}")}
+                    suppressContentEditableWarning
+                    onBlur={(e) => {
+                      if (!p.text.includes("{{DOC_TITLE}}")) {
+                        handleEditBlockText(
+                          p.id,
+                          e.currentTarget.textContent || ""
+                        );
+                      }
+                    }}
+                    className="whitespace-pre-wrap break-words editable-field"
+                  >
+                    {resolved}
                   </span>
                 );
-              }
-              return (
-                <span className="whitespace-pre-wrap break-words">
-                  {resolved}
-                </span>
-              );
-            })()}
+              })()}
           </>
         )}
       </div>
@@ -1427,6 +1529,17 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                   cell.bgColor && isDarkHex(cell.bgColor)
                 );
 
+                // TERMS & NOTES should ONLY appear on Quotation — hide that cell's contents on Invoice & Delivery Challan!
+                const cellHasTermsAndNotes =
+                  isPostSection &&
+                  cell.paragraphs.some((cp) =>
+                    /^\s*(?:terms\s*(?:&|and)\s*notes?|terms\s*(?:&|and)\s*conditions?)\s*$/i.test(
+                      cp.text || ""
+                    )
+                  );
+                const hideCellForDocType =
+                  cellHasTermsAndNotes && (isInvoice || isDC);
+
                 return (
                   <td
                     key={cIdx}
@@ -1446,9 +1559,10 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                         : undefined,
                     }}
                   >
-                    {cell.paragraphs.map((cp) =>
-                      renderVisualParagraph(cp, true, isPostSection)
-                    )}
+                    {!hideCellForDocType &&
+                      cell.paragraphs.map((cp) =>
+                        renderVisualParagraph(cp, true, isPostSection)
+                      )}
                   </td>
                 );
               })}
@@ -1517,6 +1631,52 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         ) : useExactVisualBlocks ? (
           <div className="mb-3">
             {bp.exactPreBlocks!.map((blk) => renderExactVisualBlock(blk))}
+            {doc.extraCustomFields &&
+              doc.extraCustomFields.some(
+                (ef) => ef.label.trim() || ef.value.trim()
+              ) && (
+                <div
+                  className="grid grid-cols-2 gap-x-4 gap-y-1 px-2.5 py-2 my-2 border text-[10pt]"
+                  style={{ borderColor: borderColor || "#CBD5E1" }}
+                >
+                  {doc.extraCustomFields
+                    .filter((ef) => ef.label.trim() || ef.value.trim())
+                    .map((ef) => (
+                      <div
+                        key={ef.id}
+                        className="group relative flex items-baseline gap-1.5 pr-4"
+                      >
+                        {ef.label.trim() && (
+                          <span
+                            className="font-semibold shrink-0"
+                            style={{ color: primaryColor }}
+                          >
+                            {ef.label.replace(/:$/, "")}:
+                          </span>
+                        )}
+                        <span className="font-semibold text-slate-900 break-words">
+                          {ef.value}
+                        </span>
+                        {isEditable && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              commitUpdate({
+                                extraCustomFields: (
+                                  doc.extraCustomFields || []
+                                ).filter((x) => x.id !== ef.id),
+                              })
+                            }
+                            title="Delete field"
+                            className="no-print opacity-0 group-hover:opacity-100 absolute right-0 top-0.5 w-4 h-4 rounded-full bg-rose-100 hover:bg-rose-600 text-rose-600 hover:text-white text-[10px] font-bold flex items-center justify-center transition"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              )}
           </div>
         ) : (
           <>
@@ -2171,14 +2331,54 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
             </div>
           )}
 
-        {bp.footerLines && bp.footerLines.length > 0 && (
-          <div
-            className="pt-2 mt-6 border-t text-[10px] text-slate-600 text-center"
-            style={{ borderColor: "#CBD5E1" }}
-          >
-            {bp.footerLines.join("  •  ")}
-          </div>
-        )}
+        {bp.footerLines &&
+          bp.footerLines.length > 0 &&
+          !hiddenIds.has("doc_footer_line") && (() => {
+            const rawParts = bp.footerLines
+              .flatMap((line) => line.split(/\s*•\s*/))
+              .map((s) => s.replace(/\s+/g, " ").trim())
+              .filter(Boolean);
+            const seen = new Set<string>();
+            const uniqueParts: string[] = [];
+            for (const part of rawParts) {
+              const key = part.toLowerCase();
+              if (!seen.has(key)) {
+                seen.add(key);
+                uniqueParts.push(part);
+              }
+            }
+            const footerText =
+              doc.editedTemplateTexts?.["doc_footer_line"] ??
+              uniqueParts.join("  •  ");
+            if (!footerText.trim()) return null;
+            return (
+              <div className="group relative pt-2 mt-4 text-[10px] text-slate-600 text-center">
+                <span
+                  contentEditable={isEditable}
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    handleEditBlockText(
+                      "doc_footer_line",
+                      e.currentTarget.textContent || ""
+                    )
+                  }
+                  className="editable-field"
+                >
+                  {footerText}
+                </span>
+                {isEditable && (
+                  <button
+                    type="button"
+                    onClick={() => handleHideBlock("doc_footer_line")}
+                    title="Remove footer address"
+                    className="no-print opacity-0 group-hover:opacity-100 absolute right-0 top-1.5 w-4 h-4 rounded-full bg-rose-100 hover:bg-rose-600 text-rose-600 hover:text-white text-[10px] font-bold flex items-center justify-center transition"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            );
+          })()}
       </div>
     </div>
   );

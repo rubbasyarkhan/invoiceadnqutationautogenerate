@@ -104,6 +104,9 @@ export interface InvoiceDocument {
   termsAndConditions?: string[];
   dcNotes?: string;
   customFieldValues?: Record<string, string>;
+  hiddenTemplateBlockIds?: string[];
+  editedTemplateTexts?: Record<string, string>;
+  extraCustomFields?: { id: string; label: string; value: string }[];
 
   // Customization & Presentation (supports 3 linked company templates)
   templateId: string;

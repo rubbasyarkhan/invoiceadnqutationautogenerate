@@ -327,48 +327,156 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           )}
         </div>
 
-        {/* 2b. Dynamic Template Fields (auto-detected from the uploaded Word file, e.g. Project, Validity, Site, PO) */}
-        {detectedTemplateFields.length > 0 && (
-          <div className="rounded-2xl bg-white border border-[#E4E9EE] p-4 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
+        {/* 2b. Interactive Template Fields (auto-detected from Word file + user can Add or Remove any field) */}
+        <div className="rounded-2xl bg-white border border-[#E4E9EE] p-4 space-y-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div>
               <h3 className="font-outfit font-bold text-sm text-slate-900">
                 Template Fields
               </h3>
-              <span className="text-[10.5px] font-semibold text-[#0D6E66]">
-                From your Word file
-              </span>
+              <p className="text-[10.5px] text-slate-400">
+                Add, edit, or remove fields on your document
+              </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {detectedTemplateFields.map((field) => {
-                const val =
-                  doc.customFieldValues?.[field.key] ??
-                  field.defaultValue ??
-                  "";
-                return (
-                  <div key={field.key}>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      {field.label}
-                    </label>
-                    <input
-                      type="text"
-                      value={val}
-                      onChange={(e) =>
-                        updateDoc({
-                          customFieldValues: {
-                            ...(doc.customFieldValues || {}),
-                            [field.key]: e.target.value,
-                          },
-                        })
-                      }
-                      placeholder={`Enter ${field.label.toLowerCase()}...`}
-                      className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
-                    />
-                  </div>
-                );
-              })}
+            <div className="flex items-center gap-2 shrink-0">
+              {(doc.hiddenTemplateBlockIds?.length || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => updateDoc({ hiddenTemplateBlockIds: [] })}
+                  className="text-[11px] font-semibold text-amber-700 hover:underline"
+                >
+                  Restore ({doc.hiddenTemplateBlockIds!.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  updateDoc({
+                    extraCustomFields: [
+                      ...(doc.extraCustomFields || []),
+                      {
+                        id: `extra_${Date.now()}`,
+                        label: "",
+                        value: "",
+                      },
+                    ],
+                  })
+                }
+                className="px-2.5 py-1 rounded-lg bg-[#EAF8F3] hover:bg-[#D7F3E9] border border-[#C5EBE0] text-[#073B3A] font-semibold text-[11px] inline-flex items-center gap-1 transition"
+              >
+                <Plus className="w-3 h-3 text-[#0D6E66]" />
+                <span>Add Field</span>
+              </button>
             </div>
           </div>
-        )}
+
+          {detectedTemplateFields.filter(
+            (f) =>
+              !(doc.hiddenTemplateBlockIds || []).includes(`field_${f.key}`)
+          ).length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {detectedTemplateFields
+                .filter(
+                  (f) =>
+                    !(doc.hiddenTemplateBlockIds || []).includes(
+                      `field_${f.key}`
+                    )
+                )
+                .map((field) => {
+                  const val =
+                    doc.customFieldValues?.[field.key] ??
+                    field.defaultValue ??
+                    "";
+                  return (
+                    <div key={field.key}>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-semibold text-slate-600">
+                          {field.label}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDoc({
+                              hiddenTemplateBlockIds: Array.from(
+                                new Set([
+                                  ...(doc.hiddenTemplateBlockIds || []),
+                                  `field_${field.key}`,
+                                ])
+                              ),
+                            })
+                          }
+                          title={`Remove ${field.label} from document`}
+                          className="text-[10.5px] text-slate-400 hover:text-rose-600 font-semibold transition"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={val}
+                        onChange={(e) =>
+                          updateDoc({
+                            customFieldValues: {
+                              ...(doc.customFieldValues || {}),
+                              [field.key]: e.target.value,
+                            },
+                          })
+                        }
+                        placeholder={`Enter ${field.label.toLowerCase()}...`}
+                        className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                      />
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+
+          {/* User-Added Extra Custom Fields */}
+          {doc.extraCustomFields && doc.extraCustomFields.length > 0 && (
+            <div className="space-y-2 pt-1 border-t border-slate-100">
+              {doc.extraCustomFields.map((ef, eIdx) => (
+                <div key={ef.id} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={ef.label}
+                    onChange={(e) => {
+                      const next = [...(doc.extraCustomFields || [])];
+                      next[eIdx] = { ...next[eIdx], label: e.target.value };
+                      updateDoc({ extraCustomFields: next });
+                    }}
+                    placeholder="Field name (e.g. P.O. No)"
+                    className="w-[42%] px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-semibold text-slate-700 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                  />
+                  <input
+                    type="text"
+                    value={ef.value}
+                    onChange={(e) => {
+                      const next = [...(doc.extraCustomFields || [])];
+                      next[eIdx] = { ...next[eIdx], value: e.target.value };
+                      updateDoc({ extraCustomFields: next });
+                    }}
+                    placeholder="Value..."
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDoc({
+                        extraCustomFields: (doc.extraCustomFields || []).filter(
+                          (_, i) => i !== eIdx
+                        ),
+                      })
+                    }
+                    title="Delete field"
+                    className="p-1.5 text-slate-400 hover:text-rose-600 transition shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* 3. Items — Always Open, Just Description + Qty + Rate */}
         <div className="rounded-2xl bg-white border border-[#E4E9EE] p-4 space-y-3 text-xs">
