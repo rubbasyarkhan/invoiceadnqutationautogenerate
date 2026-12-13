@@ -42,9 +42,10 @@ export function resolveTemplateForDocType(
   const fromCompanyLinked = findTpl(company?.linkedTemplates?.[docType]);
   if (fromCompanyLinked) return fromCompanyLinked;
 
-  // 3. Any custom uploaded template bound to this company & exact document type
+  // 3. Any custom uploaded template bound to this company & exact document type (newest first)
   if (company?.id) {
-    const matchingUploaded = allTemplates.find(
+    const newestFirst = [...allTemplates].reverse();
+    const matchingUploaded = newestFirst.find(
       (t) =>
         t.isCustomImported &&
         t.companyId === company.id &&
@@ -52,13 +53,18 @@ export function resolveTemplateForDocType(
     );
     if (matchingUploaded) return matchingUploaded;
 
-    // 4. If this company uploaded a custom .docx letterhead for at least one slot,
-    //    adapt that company's uploaded .docx template for any not-yet-uploaded companion slot
-    //    so all 3 documents share the company's real letterhead until dedicated slots are uploaded.
-    const anyCompanyUploaded = allTemplates.find(
+    // 4. Reuse the company's currently active linked uploaded template (e.g. uploaded Quotation/Invoice .docx)
+    //    so Quotation, Invoice, and DC ALWAYS keep the EXACT same uploaded design!
+    const linkedFallback =
+      findTpl(company.linkedTemplates?.quotation) ||
+      findTpl(company.linkedTemplates?.invoice) ||
+      findTpl(company.linkedTemplates?.dc);
+    if (linkedFallback) return linkedFallback;
+
+    const newestCompanyUploaded = newestFirst.find(
       (t) => t.isCustomImported && t.companyId === company.id
     );
-    if (anyCompanyUploaded) return anyCompanyUploaded;
+    if (newestCompanyUploaded) return newestCompanyUploaded;
   }
 
   if (fromDocMap) return fromDocMap;
@@ -71,7 +77,7 @@ export function resolveTemplateForDocType(
 
 /**
  * Builds the 3-slot templateIds map for a company so Quotation, Invoice, and DC
- * automatically link together as one document set.
+ * automatically link together as one document set with the exact same uploaded design.
  */
 export function buildCompanyTemplateIdsMap(
   company: CompanyProfile,
@@ -82,29 +88,32 @@ export function buildCompanyTemplateIdsMap(
   invoice?: string;
   dc?: string;
 } {
-  const defaultTpl = defaultTemplateId
-    ? allTemplates.find((t) => t.id === defaultTemplateId)
-    : undefined;
+  const findTpl = (id?: string) =>
+    id ? allTemplates.find((t) => t.id === id) : undefined;
+  const newestFirst = [...allTemplates].reverse();
 
-  const anyCompanyUploaded = allTemplates.find(
+  const defaultTpl = findTpl(defaultTemplateId);
+
+  const activeLinkedAny =
+    findTpl(company.linkedTemplates?.quotation) ||
+    findTpl(company.linkedTemplates?.invoice) ||
+    findTpl(company.linkedTemplates?.dc);
+
+  const newestCompanyUploaded = newestFirst.find(
     (t) => t.isCustomImported && t.companyId === company.id
   );
 
   const fallbackId =
-    anyCompanyUploaded?.id ||
-    (defaultTpl &&
-    (!defaultTpl.isCustomImported ||
-      !defaultTpl.targetDocType ||
-      defaultTpl.targetDocType === "all")
-      ? defaultTpl.id
-      : BUILTIN_TEMPLATES[0].id);
+    activeLinkedAny?.id ||
+    newestCompanyUploaded?.id ||
+    (defaultTpl ? defaultTpl.id : BUILTIN_TEMPLATES[0].id);
 
   const resolveSlot = (slot: DocumentType): string | undefined => {
     const explicit = company.linkedTemplates?.[slot];
     if (explicit && allTemplates.some((t) => t.id === explicit)) {
       return explicit;
     }
-    const uploadedForSlot = allTemplates.find(
+    const uploadedForSlot = newestFirst.find(
       (t) =>
         t.isCustomImported &&
         t.companyId === company.id &&

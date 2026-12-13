@@ -38,6 +38,7 @@ interface EditorSidebarProps {
 export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   document: doc,
   theme,
+  templates,
   onUpdateDocument,
   onClearData,
   onOpenPreview,
@@ -47,6 +48,33 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
 }) => {
   const [showMoreCustomer, setShowMoreCustomer] = useState(false);
   const [showExtras, setShowExtras] = useState(false);
+
+  // Collect all custom template fields from the active template + any linked uploaded templates
+  const detectedTemplateFields = React.useMemo(() => {
+    const seen = new Set<string>();
+    const out: { key: string; label: string; defaultValue?: string }[] = [];
+    const candidateIds = new Set<string>([
+      theme.id,
+      doc.templateId,
+      doc.templateIds?.quotation || "",
+      doc.templateIds?.invoice || "",
+      doc.templateIds?.dc || "",
+    ]);
+    const sources: TemplateTheme[] = [
+      theme,
+      ...templates.filter((t) => t.isCustomImported && candidateIds.has(t.id)),
+      ...templates.filter((t) => t.isCustomImported),
+    ];
+    for (const tpl of sources) {
+      for (const f of tpl.docxBlueprint?.detectedTemplateFields || []) {
+        if (!seen.has(f.key)) {
+          seen.add(f.key);
+          out.push(f);
+        }
+      }
+    }
+    return out;
+  }, [theme, templates, doc.templateId, doc.templateIds]);
 
   const updateDoc = (updatedPartial: Partial<InvoiceDocument>) => {
     onUpdateDocument(
@@ -300,48 +328,47 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
         </div>
 
         {/* 2b. Dynamic Template Fields (auto-detected from the uploaded Word file, e.g. Project, Validity, Site, PO) */}
-        {theme.docxBlueprint?.detectedTemplateFields &&
-          theme.docxBlueprint.detectedTemplateFields.length > 0 && (
-            <div className="rounded-2xl bg-white border border-[#E4E9EE] p-4 space-y-3 text-xs">
-              <div className="flex items-center justify-between">
-                <h3 className="font-outfit font-bold text-sm text-slate-900">
-                  Template Fields
-                </h3>
-                <span className="text-[10.5px] font-semibold text-[#0D6E66]">
-                  From your Word file
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {theme.docxBlueprint.detectedTemplateFields.map((field) => {
-                  const val =
-                    doc.customFieldValues?.[field.key] ??
-                    field.defaultValue ??
-                    "";
-                  return (
-                    <div key={field.key}>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        {field.label}
-                      </label>
-                      <input
-                        type="text"
-                        value={val}
-                        onChange={(e) =>
-                          updateDoc({
-                            customFieldValues: {
-                              ...(doc.customFieldValues || {}),
-                              [field.key]: e.target.value,
-                            },
-                          })
-                        }
-                        placeholder={`Enter ${field.label.toLowerCase()}...`}
-                        className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
+        {detectedTemplateFields.length > 0 && (
+          <div className="rounded-2xl bg-white border border-[#E4E9EE] p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="font-outfit font-bold text-sm text-slate-900">
+                Template Fields
+              </h3>
+              <span className="text-[10.5px] font-semibold text-[#0D6E66]">
+                From your Word file
+              </span>
             </div>
-          )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {detectedTemplateFields.map((field) => {
+                const val =
+                  doc.customFieldValues?.[field.key] ??
+                  field.defaultValue ??
+                  "";
+                return (
+                  <div key={field.key}>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      {field.label}
+                    </label>
+                    <input
+                      type="text"
+                      value={val}
+                      onChange={(e) =>
+                        updateDoc({
+                          customFieldValues: {
+                            ...(doc.customFieldValues || {}),
+                            [field.key]: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder={`Enter ${field.label.toLowerCase()}...`}
+                      className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* 3. Items — Always Open, Just Description + Qty + Rate */}
         <div className="rounded-2xl bg-white border border-[#E4E9EE] p-4 space-y-3 text-xs">

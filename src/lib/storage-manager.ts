@@ -458,14 +458,21 @@ export async function saveTemplateAndCompany(
     optimizeCompanyForCloud(company),
   ]);
 
-  // Update templates cache
-  const nextTemplates = [...sessionCustomTemplatesCache];
-  const tplIdx = nextTemplates.findIndex((t) => t.id === optTpl.id);
-  if (tplIdx >= 0) {
-    nextTemplates[tplIdx] = optTpl;
-  } else {
-    nextTemplates.push(optTpl);
-  }
+  // Replace any older template in the same (companyId, targetDocType) slot so stale copies never linger
+  const nextTemplates = sessionCustomTemplatesCache.filter((t) => {
+    if (t.id === optTpl.id) return false;
+    if (
+      optTpl.companyId &&
+      optTpl.targetDocType &&
+      optTpl.targetDocType !== "all" &&
+      t.companyId === optTpl.companyId &&
+      t.targetDocType === optTpl.targetDocType
+    ) {
+      return false;
+    }
+    return true;
+  });
+  nextTemplates.push(optTpl);
   sessionCustomTemplatesCache = nextTemplates;
 
   // Update companies cache
