@@ -1094,6 +1094,12 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
     ? doc.invoiceNo || doc.docNumber
     : doc.quotationNo || doc.docNumber;
 
+  const activeDocDate = isDC
+    ? doc.dcDate || doc.issueDate
+    : isInvoice
+    ? doc.invoiceDate || doc.issueDate
+    : doc.quotationDate || doc.issueDate;
+
   const resolveVisualText = (raw: string): string => {
     if (!raw) return "";
     const defaultsByKey = new Map<string, string>();
@@ -1104,7 +1110,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
     let resolvedStr = raw
       .replace(/\{\{DOC_TITLE\}\}/g, displayHeading)
       .replace(/\{\{DOC_NO\}\}/g, activeDocNumber || "")
-      .replace(/\{\{DATE\}\}/g, doc.issueDate || "")
+      .replace(/\{\{DATE\}\}/g, activeDocDate || "")
       .replace(
         /\{\{CLIENT_COMPANY\}\}/g,
         doc.client.companyName || doc.client.name || ""
@@ -1118,11 +1124,11 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         return defaultsByKey.get(key) || "";
       });
 
-    // When reusing one uploaded template across Quotation / Invoice / DC tabs, adapt the Ref # label automatically
-    if (!matchesUploadedType && /\{\{DOC_NO\}\}/.test(raw)) {
+    // Always display REF NO.: instead of QUOTE NO.: / INVOICE NO.: / CHALLAN NO.:
+    if (/\{\{DOC_NO\}\}/.test(raw)) {
       resolvedStr = resolvedStr.replace(
-        /^(?:quote|quotation|tax\s*invoice|invoice|challan|dc)\s*(?:no\.?|#)?\s*:/i,
-        isDC ? "CHALLAN NO.:" : isInvoice ? "INVOICE NO.:" : "QUOTE NO.:"
+        /^(?:quote|quotation|tax\s*invoice|invoice|challan|dc|ref(?:erence)?)\s*(?:no\.?|#)?\s*:/i,
+        "REF NO.:"
       );
     }
 
@@ -1197,8 +1203,8 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
       return null;
     }
 
-    // If this is a post-table totals label row (Subtotal / Tax / Grand Total):
-    // - On Quotation & Invoice: render live calculated currency amounts
+    // If this is a post-table totals label row (Total / Tax / Grand Total):
+    // - On Quotation & Invoice: render live calculated currency amounts ("Subtotal" renamed to "Total")
     // - On Delivery Challan (DC): NEVER show prices/amounts — show Total Quantity only!
     if (isPostSection && insideCell && resolved) {
       const lowerRes = resolved.toLowerCase();
@@ -1210,7 +1216,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
             className="flex items-center justify-between gap-2 py-0.5 text-[10pt]"
             style={{ color: p.textColor || "#0F172A" }}
           >
-            <span>{resolved}</span>
+            <span>Total</span>
             <span className="font-mono font-semibold">
               {formatCurrency(doc.subtotal, doc.currency)}
             </span>
@@ -1422,7 +1428,8 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                       )
                     : null;
                 if (fieldPairMatch && !isDarkBg) {
-                  const rawLabel = fieldPairMatch[1];
+                  const isDocNoToken = /\{\{DOC_NO\}\}/i.test(fieldPairMatch[2]);
+                  const rawLabel = isDocNoToken ? "REF NO.:" : fieldPairMatch[1];
                   const resolvedValue = resolveVisualText(fieldPairMatch[2]);
                   const fieldKey = (fieldPairMatch[3] || "").toLowerCase();
                   const isProjectField =
@@ -1442,6 +1449,29 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
                           </div>
                         )}
                       </div>
+                    );
+                  }
+
+                  if (isDocNoToken) {
+                    return (
+                      <span className="whitespace-pre-wrap break-words">
+                        <span>{rawLabel} </span>
+                        <span
+                          contentEditable={isEditable}
+                          suppressContentEditableWarning
+                          onBlur={(e) => {
+                            const val = (e.currentTarget.textContent || "").trim();
+                            if (!val) return;
+                            if (isDC) commitUpdate({ dcNo: val });
+                            else if (isInvoice) commitUpdate({ invoiceNo: val });
+                            else commitUpdate({ quotationNo: val });
+                          }}
+                          className="editable-field"
+                          style={{ color: "#0F172A", fontWeight: 700 }}
+                        >
+                          {resolvedValue}
+                        </span>
+                      </span>
                     );
                   }
 

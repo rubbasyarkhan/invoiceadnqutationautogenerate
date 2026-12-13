@@ -23,7 +23,10 @@ import {
   allocateReferenceNumbersForTypes,
   peekNextReferenceNumber,
 } from "@/lib/sequence-manager";
-import { buildCompanyTemplateIdsMap } from "@/lib/template-resolver";
+import {
+  buildCompanyTemplateIdsMap,
+  resolveTemplateForDocType,
+} from "@/lib/template-resolver";
 import { fallbackConversationalExtraction } from "@/lib/ai-extractor";
 import {
   hydrateWorkspaceFromCloud,
@@ -43,6 +46,10 @@ import {
   buildImportedTemplateAndCompany,
 } from "@/lib/docx-parser";
 import { exportCompleteSetToPdf, exportToPdf } from "@/lib/export-utils";
+import {
+  exportCompleteSetToDocx,
+  exportSingleToDocx,
+} from "@/lib/docx-exporter";
 import { logEvent } from "@/lib/logger";
 import {
   AppSidebar,
@@ -907,6 +914,95 @@ export default function Home() {
     }
   };
 
+  // Export Complete 3-in-1 Set as Word (.docx)
+  const handleExportCompleteSetDocx = async () => {
+    setIsExportingPdf(true);
+    try {
+      const allocatedSetDoc = ensureCurrentDocTypesAllocated(currentDoc, "set");
+      setCurrentDoc(allocatedSetDoc);
+      const success = await exportCompleteSetToDocx(
+        allocatedSetDoc,
+        templates,
+        activeCompany,
+        activeTemplate
+      );
+      logEvent({
+        level: success ? "info" : "error",
+        category: "pdf",
+        action: "export_complete_set_docx",
+        message: success
+          ? `Exported 3-in-1 Word (.docx) (${allocatedSetDoc.quotationNo} + ${allocatedSetDoc.invoiceNo} + ${allocatedSetDoc.dcNo})`
+          : "Failed to export 3-in-1 Word (.docx)",
+      });
+      if (success) {
+        showToast(
+          `Downloaded Complete Set Word (.docx) (${allocatedSetDoc.quotationNo} + ${allocatedSetDoc.invoiceNo} + ${allocatedSetDoc.dcNo})!`
+        );
+      } else {
+        showToast("Could not generate Word file.");
+      }
+    } catch (err: any) {
+      logEvent({
+        level: "error",
+        category: "pdf",
+        action: "export_complete_set_docx_error",
+        message: err?.message || "Word export failed",
+      });
+      showToast("Word file download failed.");
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  // Export Single Document as Word (.docx)
+  const handleExportSingleDocx = async (targetType: DocumentType) => {
+    setIsExportingPdf(true);
+    try {
+      const allocatedDoc = ensureCurrentDocTypesAllocated(
+        currentDoc,
+        targetType
+      );
+      setCurrentDoc(allocatedDoc);
+      const tpl = resolveTemplateForDocType(
+        targetType,
+        allocatedDoc,
+        activeCompany,
+        activeTemplate,
+        templates
+      );
+      const success = await exportSingleToDocx(allocatedDoc, tpl, targetType);
+      const num =
+        targetType === "invoice"
+          ? allocatedDoc.invoiceNo
+          : targetType === "dc"
+          ? allocatedDoc.dcNo
+          : allocatedDoc.quotationNo;
+      logEvent({
+        level: success ? "info" : "error",
+        category: "pdf",
+        action: "export_single_docx",
+        message: success
+          ? `Exported ${targetType.toUpperCase()} Word (.docx) (${num})`
+          : `Failed to export ${targetType.toUpperCase()} Word (.docx)`,
+      });
+      if (success) {
+        showToast(`Downloaded ${num} Word (.docx)!`);
+      } else {
+        showToast("Could not generate Word file.");
+      }
+    } catch (err: any) {
+      logEvent({
+        level: "error",
+        category: "pdf",
+        action: "export_single_docx_error",
+        message: err?.message || "Single Word export failed",
+      });
+      showToast("Word file download failed.");
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   // Word Template Imported Handler — Links uploaded template to company slot & opens editor if requested
   const handleTemplateImported = async (
     newTpl: TemplateTheme,
@@ -1145,6 +1241,8 @@ export default function Home() {
           onSaveDocument={handleSaveDocument}
           onExportCompleteSetPdf={handleExportCompleteSetPdf}
           onExportSinglePdf={handleExportSinglePdf}
+          onExportCompleteSetDocx={handleExportCompleteSetDocx}
+          onExportSingleDocx={handleExportSingleDocx}
           onOpenCompanyModal={() => setIsCompanyModalOpen(true)}
           onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
           isSaving={isSaving}

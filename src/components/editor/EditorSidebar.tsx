@@ -219,8 +219,8 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
               )}
               <span>
                 {showMoreCustomer
-                  ? "Hide extra details"
-                  : "Designation, Date & Ref #"}
+                  ? "Hide Dates, Ref # & Designation"
+                  : "Dates (QT / INV / DC), Ref # & Designation"}
               </span>
             </button>
 
@@ -230,98 +230,123 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           </div>
 
           {showMoreCustomer && (
-            <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="pt-2.5 border-t border-slate-100 space-y-3">
+              {/* Separate Dates for Quotation, Invoice & Delivery Challan */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                    Designation / Title
-                  </label>
-                  <input
-                    type="text"
-                    value={doc.client.designation || ""}
-                    onChange={(e) =>
-                      updateDoc({
-                        client: { ...doc.client, designation: e.target.value },
-                      })
-                    }
-                    placeholder="e.g. Electrical Manager"
-                    className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                    Date
+                  <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                    Quotation Date
                   </label>
                   <input
                     type="date"
-                    value={doc.issueDate}
-                    onChange={(e) => updateDoc({ issueDate: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                    value={doc.quotationDate || doc.issueDate}
+                    onChange={(e) =>
+                      updateDoc({
+                        quotationDate: e.target.value,
+                        ...(doc.type === "quotation"
+                          ? { issueDate: e.target.value }
+                          : {}),
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                    Invoice Date
+                  </label>
+                  <input
+                    type="date"
+                    value={doc.invoiceDate || doc.issueDate}
+                    onChange={(e) =>
+                      updateDoc({
+                        invoiceDate: e.target.value,
+                        ...(doc.type === "invoice"
+                          ? { issueDate: e.target.value }
+                          : {}),
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                    Challan (DC) Date
+                  </label>
+                  <input
+                    type="date"
+                    value={doc.dcDate || doc.issueDate}
+                    onChange={(e) =>
+                      updateDoc({
+                        dcDate: e.target.value,
+                        ...(doc.type === "dc"
+                          ? { issueDate: e.target.value }
+                          : {}),
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
                   />
                 </div>
               </div>
 
+              {/* Separate Editable Ref Numbers */}
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[10.5px] text-slate-500 mb-1">
-                    Quotation #
+                  <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                    Quotation Ref #
                   </label>
                   <input
                     type="text"
                     id="ref-input-quotation"
                     value={doc.quotationNo}
                     onChange={(e) => updateDoc({ quotationNo: e.target.value })}
-                    onBlur={(e) =>
-                      updateDoc({
-                        quotationNo: normalizeManualReferenceNumber(
-                          "quotation",
-                          e.target.value
-                        ),
-                      })
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900"
+                    placeholder="e.g. QT-001"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] text-slate-500 mb-1">
-                    Invoice #
+                  <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                    Invoice Ref #
                   </label>
                   <input
                     type="text"
                     id="ref-input-invoice"
                     value={doc.invoiceNo}
                     onChange={(e) => updateDoc({ invoiceNo: e.target.value })}
-                    onBlur={(e) =>
-                      updateDoc({
-                        invoiceNo: normalizeManualReferenceNumber(
-                          "invoice",
-                          e.target.value
-                        ),
-                      })
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900"
+                    placeholder="e.g. INV-001"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] text-slate-500 mb-1">
-                    Challan #
+                  <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                    Challan Ref #
                   </label>
                   <input
                     type="text"
                     id="ref-input-dc"
                     value={doc.dcNo}
                     onChange={(e) => updateDoc({ dcNo: e.target.value })}
-                    onBlur={(e) =>
-                      updateDoc({
-                        dcNo: normalizeManualReferenceNumber(
-                          "dc",
-                          e.target.value
-                        ),
-                      })
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900"
+                    placeholder="e.g. DC-001"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs font-mono font-bold text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Designation / Title
+                </label>
+                <input
+                  type="text"
+                  value={doc.client.designation || ""}
+                  onChange={(e) =>
+                    updateDoc({
+                      client: { ...doc.client, designation: e.target.value },
+                    })
+                  }
+                  placeholder="e.g. Electrical Manager"
+                  className="w-full px-3 py-2 rounded-xl bg-[#F7F9FA] border border-[#E4E9EE] text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#0D6E66]"
+                />
               </div>
             </div>
           )}

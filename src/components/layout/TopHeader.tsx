@@ -29,6 +29,8 @@ interface TopHeaderProps {
   onSaveDocument: () => Promise<void>;
   onExportCompleteSetPdf: () => Promise<void>;
   onExportSinglePdf: (type: DocumentType) => Promise<void>;
+  onExportCompleteSetDocx?: () => Promise<void>;
+  onExportSingleDocx?: (type: DocumentType) => Promise<void>;
   onOpenCompanyModal: () => void;
   onOpenMobileSidebar: () => void;
   isSaving?: boolean;
@@ -55,6 +57,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onSaveDocument,
   onExportCompleteSetPdf,
   onExportSinglePdf,
+  onExportCompleteSetDocx,
+  onExportSingleDocx,
   onOpenCompanyModal,
   onOpenMobileSidebar,
   isSaving = false,
@@ -188,7 +192,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </button>
 
               {openMenu === "export" && (
-                <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl bg-white border border-[#E4E9EE] shadow-xl p-1.5 z-50 text-xs space-y-0.5">
+                <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl bg-white border border-[#E4E9EE] shadow-xl p-1.5 z-50 text-xs space-y-0.5">
+                  <div className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Download PDF
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -197,7 +204,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     }}
                     className="w-full text-left px-3 py-2 rounded-xl bg-[#EAF8F3] hover:bg-[#D7F3E9] text-[#073B3A] font-semibold"
                   >
-                    All 3 Pages (QT + INV + DC)
+                    All 3 Pages PDF (QT + INV + DC)
                   </button>
                   <button
                     type="button"
@@ -207,7 +214,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     }}
                     className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium flex justify-between"
                   >
-                    <span>Quotation Only</span>
+                    <span>Quotation PDF</span>
                     <span className="font-mono text-slate-400">
                       {doc.quotationNo}
                     </span>
@@ -220,7 +227,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     }}
                     className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium flex justify-between"
                   >
-                    <span>Invoice Only</span>
+                    <span>Invoice PDF</span>
                     <span className="font-mono text-slate-400">
                       {doc.invoiceNo}
                     </span>
@@ -233,9 +240,73 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     }}
                     className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium flex justify-between"
                   >
-                    <span>Challan Only</span>
+                    <span>Challan PDF</span>
                     <span className="font-mono text-slate-400">{doc.dcNo}</span>
                   </button>
+
+                  {(onExportCompleteSetDocx || onExportSingleDocx) && (
+                    <>
+                      <div className="my-1 border-t border-slate-100" />
+                      <div className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Download Word (.docx)
+                      </div>
+                      {onExportCompleteSetDocx && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onExportCompleteSetDocx();
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1E3A8A] font-semibold"
+                        >
+                          All 3 Pages Word (.docx)
+                        </button>
+                      )}
+                      {onExportSingleDocx && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              onExportSingleDocx("quotation");
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium flex justify-between"
+                          >
+                            <span>Quotation Word (.docx)</span>
+                            <span className="font-mono text-slate-400">
+                              {doc.quotationNo}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              onExportSingleDocx("invoice");
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium flex justify-between"
+                          >
+                            <span>Invoice Word (.docx)</span>
+                            <span className="font-mono text-slate-400">
+                              {doc.invoiceNo}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              onExportSingleDocx("dc");
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium flex justify-between"
+                          >
+                            <span>Challan Word (.docx)</span>
+                            <span className="font-mono text-slate-400">
+                              {doc.dcNo}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
                 </div>
               )}
             </div>

@@ -247,12 +247,15 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
     referenceNo: doc.referenceNo ?? "",
     poNumber: doc.poNumber ?? doc.referenceNo ?? "",
     issueDate,
+    quotationDate: doc.quotationDate || issueDate,
+    invoiceDate: doc.invoiceDate || issueDate,
+    dcDate: doc.dcDate || issueDate,
     validUntil,
     dueDate,
     company,
     client,
     deliveryDetails: {
-      deliveryDate: doc.deliveryDetails?.deliveryDate ?? issueDate,
+      deliveryDate: doc.deliveryDetails?.deliveryDate ?? (doc.dcDate || issueDate),
       dispatchThrough: doc.deliveryDetails?.dispatchThrough ?? "",
       vehicleNo: doc.deliveryDetails?.vehicleNo ?? "",
       driverName: doc.deliveryDetails?.driverName ?? "",
@@ -300,7 +303,7 @@ export function recalculateDocument(doc: Partial<InvoiceDocument>): InvoiceDocum
 
 /**
  * Derives a specific document view (Quotation, Tax Invoice, or Delivery Challan)
- * from the unified master document set while keeping each document type's own independent reference number.
+ * from the unified master document set while keeping each document type's own independent reference number and date.
  */
 export function deriveDocumentForType(
   masterDoc: InvoiceDocument,
@@ -315,10 +318,17 @@ export function deriveDocumentForType(
       : targetType === "dc"
       ? dcNo
       : quotationNo;
+  const activeDate =
+    targetType === "invoice"
+      ? masterDoc.invoiceDate || masterDoc.issueDate
+      : targetType === "dc"
+      ? masterDoc.dcDate || masterDoc.issueDate
+      : masterDoc.quotationDate || masterDoc.issueDate;
 
   return {
     ...masterDoc,
     type: targetType,
+    issueDate: activeDate,
     quotationNo,
     invoiceNo,
     dcNo,

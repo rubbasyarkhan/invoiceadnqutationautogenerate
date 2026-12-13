@@ -74,7 +74,10 @@ export interface InvoiceDocument {
   docNumber: string; // Active document number matching `type`
   referenceNo?: string; // e.g., "PO-8819" or "RFQ-104"
   poNumber?: string; // Purchase Order number (shared across Invoice & DC)
-  issueDate: string; // YYYY-MM-DD
+  issueDate: string; // YYYY-MM-DD (default/active date)
+  quotationDate?: string; // Separate date for Quotation
+  invoiceDate?: string; // Separate date for Invoice
+  dcDate?: string; // Separate date for Delivery Challan
   validUntil?: string; // Valid until date for Quotation
   dueDate?: string; // Due date for Invoice
 
