@@ -116,17 +116,16 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
   const logoSrc = company.logoUrl || bp.logoDataUrl;
   const hasSeparateSpecCol = bp.columns.some((c) => c.role === "specification");
 
-  // Adapt columns if a non-DC template is used as fallback for DC
-  const effectiveColumns: DocxTableColumn[] =
-    isDC && theme.targetDocType !== "dc"
-      ? bp.columns.filter(
-          (c) =>
-            c.role !== "unitPrice" &&
-            c.role !== "discount" &&
-            c.role !== "tax" &&
-            c.role !== "total"
-        )
-      : bp.columns;
+  // Delivery Challan (DC) NEVER shows prices, taxes, discounts, or amounts
+  const effectiveColumns: DocxTableColumn[] = isDC
+    ? bp.columns.filter(
+        (c) =>
+          c.role !== "unitPrice" &&
+          c.role !== "discount" &&
+          c.role !== "tax" &&
+          c.role !== "total"
+      )
+    : bp.columns;
 
   const matchesUploadedType =
     !theme.targetDocType ||
@@ -1102,7 +1101,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
       if (f.defaultValue) defaultsByKey.set(f.key, f.defaultValue);
     }
 
-    return raw
+    let resolvedStr = raw
       .replace(/\{\{DOC_TITLE\}\}/g, displayHeading)
       .replace(/\{\{DOC_NO\}\}/g, activeDocNumber || "")
       .replace(/\{\{DATE\}\}/g, doc.issueDate || "")
@@ -1118,6 +1117,16 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         if (val !== undefined && val !== "") return val;
         return defaultsByKey.get(key) || "";
       });
+
+    // When reusing one uploaded template across Quotation / Invoice / DC tabs, adapt the Ref # label automatically
+    if (!matchesUploadedType && /\{\{DOC_NO\}\}/.test(raw)) {
+      resolvedStr = resolvedStr.replace(
+        /^(?:quote|quotation|tax\s*invoice|invoice|challan|dc)\s*(?:no\.?|#)?\s*:/i,
+        isDC ? "CHALLAN NO.:" : isInvoice ? "INVOICE NO.:" : "QUOTE NO.:"
+      );
+    }
+
+    return resolvedStr;
   };
 
   const isFloatingPageDecoration = (img: DocxEmbeddedImage): boolean => {
@@ -1140,10 +1149,13 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
     const hasImgs = visibleImages.length > 0;
     if (!resolved && !hasImgs && !p.hasBottomBorder && !p.bgColor) return null;
 
-    // If this is a post-table totals label row (Subtotal / Tax / Grand Total), render with live calculated amount!
+    // If this is a post-table totals label row (Subtotal / Tax / Grand Total):
+    // - On Quotation & Invoice: render live calculated currency amounts
+    // - On Delivery Challan (DC): NEVER show prices/amounts — show Total Quantity only!
     if (isPostSection && insideCell && resolved) {
       const lowerRes = resolved.toLowerCase();
       if (/^sub\s*total\b/i.test(lowerRes)) {
+        if (isDC) return null;
         return (
           <div
             key={p.id}
@@ -1158,6 +1170,7 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         );
       }
       if (/^(?:sales\s*)?(?:tax|gst|vat)\b/i.test(lowerRes)) {
+        if (isDC) return null;
         return (
           <div
             key={p.id}
@@ -1172,6 +1185,24 @@ export const CustomDocxTemplate: React.FC<CustomDocxTemplateProps> = ({
         );
       }
       if (/^(?:grand\s*total|net\s*total|total\s*amount)\b/i.test(lowerRes)) {
+        if (isDC) {
+          const totalQty =
+            doc.totalQuantity ??
+            doc.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+          return (
+            <div
+              key={p.id}
+              className="flex items-center justify-between gap-2 pt-1 mt-1 border-t font-bold text-[10.5pt]"
+              style={{
+                color: p.textColor || primaryColor,
+                borderColor: borderColor,
+              }}
+            >
+              <span>Total Quantity</span>
+              <span className="font-mono">{totalQty} Units</span>
+            </div>
+          );
+        }
         return (
           <div
             key={p.id}
