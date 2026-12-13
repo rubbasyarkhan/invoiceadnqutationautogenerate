@@ -89,23 +89,30 @@ function normalizeUrduAndRomanInput(input: string): string {
     .replace(/لاکھ/g, " lakh ")
     .replace(/کروڑ/g, " crore ");
 
-  // 3. Normalize Urdu / Roman Urdu business keywords
+  const replaceUrduWord = (src: string, pattern: string, replacement: string) =>
+    src.replace(
+      new RegExp(`(^|[\\s,;:+-])(?:${pattern})(?=[\\s,;:+-]|$)`, "g"),
+      `$1${replacement}`
+    );
+
+  // 3. Normalize Urdu / Roman Urdu business keywords (standalone words only so ٹیکس never splits ٹیکسٹائل!)
   text = text
     .replace(/جی\s*ایس\s*ٹی/g, " gst ")
     .replace(/سیلز\s*ٹیکس/g, " sales tax ")
-    .replace(/بغیر\s*ٹیکس|ٹیکس\s*ختم|ٹیکس\s*نہیں/g, " no tax ")
-    .replace(/ٹیکس/g, " tax ")
-    .replace(/ڈسکاؤنٹ|رعایت/g, " discount ")
-    .replace(/اٹینشن|توجہ|بنام/g, " att: ")
-    .replace(/کسٹمر|کلائنٹ|پارٹی/g, " customer ")
-    .replace(/کمپنی/g, " company ")
-    .replace(/روپے|روپیہ/g, " rs ")
-    .replace(/فی\s*(?:عدد|پیس|نگ)/g, " each ")
-    .replace(/ریٹ|قیمت/g, " rate ")
-    .replace(/آج/g, " today ")
-    .replace(/کل/g, " tomorrow ")
-    // Urdu / Roman Urdu "and" connector
-    .replace(/(?:^|\s)اور(?=\s|$)/g, " and ")
+    .replace(/بغیر\s*ٹیکس|ٹیکس\s*ختم|ٹیکس\s*نہیں/g, " no tax ");
+
+  text = replaceUrduWord(text, "ٹیکس", " tax ");
+  text = replaceUrduWord(text, "ڈسکاؤنٹ|رعایت", " discount ");
+  text = replaceUrduWord(text, "اٹینشن|توجہ|بنام", " att: ");
+  text = replaceUrduWord(text, "کسٹمر|کلائنٹ|پارٹی", " customer ");
+  text = replaceUrduWord(text, "کمپنی", " company ");
+  text = replaceUrduWord(text, "روپے|روپیہ", " rs ");
+  text = text.replace(/فی\s*(?:عدد|پیس|نگ)/g, " each ");
+  text = replaceUrduWord(text, "ریٹ|قیمت", " rate ");
+  text = replaceUrduWord(text, "آج", " today ");
+  text = replaceUrduWord(text, "کل", " tomorrow ");
+  text = replaceUrduWord(text, "اور", " and ");
+  text = text
     .replace(/\baur\b/gi, " and ")
     // Urdu / Roman Urdu "for <customer>" patterns: "<name> کے لیے" or "<name> ke liye"
     .replace(/([^\n,;:]+?)\s*(?:کے\s*لیے|کیلئے|ke\s+liye|k\s+liye)\s*/gi, "for $1, ");
