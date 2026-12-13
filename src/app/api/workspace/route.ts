@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { put, list, del } from "@vercel/blob";
 import fs from "fs/promises";
 import path from "path";
+import { recordServerLog } from "@/lib/server-logs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -184,6 +185,19 @@ export async function PUT(request: NextRequest) {
 
     await writeState(nextState);
 
+    await recordServerLog({
+      level: "info",
+      category: "sync",
+      action: "workspace_put",
+      message: `Saved workspace (${nextState.templates.length} templates, ${nextState.companies.length} companies, ${nextState.documents.length} docs)`,
+      details: {
+        templates: nextState.templates.length,
+        companies: nextState.companies.length,
+        documents: nextState.documents.length,
+        sequences: nextState.sequences,
+      },
+    });
+
     return NextResponse.json(
       {
         ok: true,
@@ -203,6 +217,12 @@ export async function PUT(request: NextRequest) {
     );
   } catch (err: any) {
     console.error("Workspace PUT error:", err);
+    await recordServerLog({
+      level: "error",
+      category: "sync",
+      action: "workspace_put_error",
+      message: err?.message || "Failed to save workspace",
+    });
     return NextResponse.json(
       { ok: false, error: err?.message || "Failed to save workspace" },
       { status: 500 }
@@ -220,12 +240,24 @@ export async function DELETE() {
     } else {
       await fs.unlink(LOCAL_FALLBACK_FILE).catch(() => {});
     }
+    await recordServerLog({
+      level: "warn",
+      category: "settings",
+      action: "workspace_reset",
+      message: "Workspace data reset via DELETE /api/workspace",
+    });
     return NextResponse.json(
       { ok: true },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: any) {
     console.error("Workspace DELETE error:", err);
+    await recordServerLog({
+      level: "error",
+      category: "settings",
+      action: "workspace_reset_error",
+      message: err?.message || "Failed to reset workspace",
+    });
     return NextResponse.json(
       { ok: false, error: err?.message || "Failed to reset workspace" },
       { status: 500 }

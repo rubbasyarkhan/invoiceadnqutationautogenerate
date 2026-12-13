@@ -17,12 +17,17 @@ import {
   Settings,
   Link2,
   Cloud,
-  LogIn,
-  LogOut,
   Building2,
   Layers,
   Trash2,
+  ScrollText,
+  RefreshCw,
 } from "lucide-react";
+import {
+  AppLogEntry,
+  fetchCloudLogs,
+  clearCloudLogs,
+} from "@/lib/logger";
 
 interface SettingsViewProps {
   document: InvoiceDocument;
@@ -61,11 +66,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [user, setUser] = useState<any>(null);
   const [isResetting, setIsResetting] = useState<boolean>(false);
+  const [logs, setLogs] = useState<AppLogEntry[]>([]);
+  const [isLoadingLogs, setIsLoadingLogs] = useState<boolean>(false);
 
   const customTemplates = templates.filter((t) => Boolean(t.isCustomImported));
 
+  const loadLogs = async () => {
+    setIsLoadingLogs(true);
+    try {
+      const list = await fetchCloudLogs();
+      setLogs(list);
+    } finally {
+      setIsLoadingLogs(false);
+    }
+  };
+
   useEffect(() => {
     setUser(getCurrentUser());
+    loadLogs();
     const handleAuthChange = () => setUser(getCurrentUser());
     window.addEventListener("auth_state_changed", handleAuthChange);
     return () =>
@@ -286,7 +304,112 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </span>
         </div>
 
-        {/* 4. Reset Workspace (Fresh Start) */}
+        {/* 4. Activity Logs (Saved in Cloud DB for 2 Days, Then Auto-Deleted) */}
+        <div className="rounded-2xl bg-white border border-[#E4E9EE] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <ScrollText className="w-4 h-4 text-[#0D6E66]" />
+                <h2 className="font-outfit text-base font-bold text-slate-900">
+                  Activity Logs (Auto-Deleted After 2 Days)
+                </h2>
+              </div>
+              <p className="text-xs text-[#5B6777]">
+                Every upload, cloud sync, voice command, prompt, save, and PDF
+                export is logged in the cloud database and automatically deleted
+                after 48 hours.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={loadLogs}
+                disabled={isLoadingLogs}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F7F8] hover:bg-[#EAF0F2] border border-[#E4E9EE] text-slate-700 font-semibold text-xs transition disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isLoadingLogs ? "animate-spin" : ""}`}
+                />
+                <span>Refresh</span>
+              </button>
+              {logs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await clearCloudLogs();
+                    setLogs([]);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold text-xs transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {logs.length === 0 ? (
+            <div className="rounded-xl bg-[#F8FAFB] border border-[#E4E9EE] py-6 px-4 text-center text-xs text-slate-500">
+              {isLoadingLogs
+                ? "Loading logs..."
+                : "No logs in the last 48 hours yet."}
+            </div>
+          ) : (
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-[#E4E9EE] bg-[#FBFDFE]">
+              {logs.slice(0, 60).map((entry) => {
+                const levelStyle =
+                  entry.level === "error"
+                    ? "bg-rose-100 text-rose-700"
+                    : entry.level === "warn"
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-[#EAF8F3] text-[#073B3A]";
+                const timeStr = new Date(entry.timestamp).toLocaleString(
+                  undefined,
+                  {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  }
+                );
+                return (
+                  <div
+                    key={entry.id}
+                    className="px-3.5 py-2.5 text-xs space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${levelStyle}`}
+                        >
+                          {entry.category}
+                        </span>
+                        <span className="font-mono text-[10.5px] text-slate-500">
+                          {entry.action}
+                        </span>
+                        {entry.device && (
+                          <span className="text-[10px] text-slate-400">
+                            • {entry.device}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                        {timeStr}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 break-words leading-snug">
+                      {entry.message}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 5. Reset Workspace (Fresh Start) */}
         {onResetWorkspace && (
           <div className="rounded-2xl bg-white border border-rose-200 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">

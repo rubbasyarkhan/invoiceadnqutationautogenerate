@@ -43,6 +43,7 @@ import {
   buildImportedTemplateAndCompany,
 } from "@/lib/docx-parser";
 import { exportCompleteSetToPdf, exportToPdf } from "@/lib/export-utils";
+import { logEvent } from "@/lib/logger";
 import {
   AppSidebar,
   WorkspaceSection,
@@ -703,6 +704,12 @@ export default function Home() {
       }
 
       if (extracted._matched === false) {
+        logEvent({
+          level: "warn",
+          category: "prompt",
+          action: "prompt_unmatched",
+          message: `Prompt could not be parsed: "${prompt.slice(0, 120)}"`,
+        });
         showToast(
           'Could not read items. Try: "Hanif Textile, 2 Motors 18500, 4 Coils 4200"'
         );
@@ -752,6 +759,18 @@ export default function Home() {
       });
 
       setCurrentDoc(merged);
+      logEvent({
+        category: "prompt",
+        action: "prompt_applied",
+        message:
+          extracted._summary ||
+          `Applied prompt to ${merged.quotationNo} (${merged.items.length} items)`,
+        details: {
+          prompt: prompt.slice(0, 160),
+          client: merged.client.companyName || merged.client.name,
+          itemCount: merged.items.length,
+        },
+      });
       try {
         confetti({ particleCount: 30, spread: 60, origin: { y: 0.2 } });
       } catch {}
@@ -761,6 +780,12 @@ export default function Home() {
       );
     } catch (err: any) {
       console.warn("AI Generation handled error:", err);
+      logEvent({
+        level: "error",
+        category: "prompt",
+        action: "prompt_error",
+        message: err?.message || "Prompt processing failed",
+      });
       showToast("Could not process prompt. Please try again.");
     } finally {
       setIsGeneratingAI(false);
@@ -775,13 +800,30 @@ export default function Home() {
       setCurrentDoc(docToSave);
       const updatedList = await saveDocument(docToSave);
       setSavedDocs(updatedList);
+      logEvent({
+        category: "document",
+        action: "save_document",
+        message: `Saved ${docToSave.quotationNo} / ${docToSave.invoiceNo} / ${docToSave.dcNo} for ${docToSave.client.companyName || docToSave.client.name || "Untitled"}`,
+        details: {
+          quotationNo: docToSave.quotationNo,
+          invoiceNo: docToSave.invoiceNo,
+          dcNo: docToSave.dcNo,
+          grandTotal: docToSave.grandTotal,
+        },
+      });
       confetti({ particleCount: 45, spread: 60, origin: { y: 0.1 } });
       showToast(
         `Saved (${docToSave.quotationNo} • ${docToSave.invoiceNo} • ${docToSave.dcNo})!`
       );
-    } catch (err) {
+    } catch (err: any) {
       console.error("Save error:", err);
-      showToast("Failed to save document set.");
+      logEvent({
+        level: "error",
+        category: "document",
+        action: "save_document_error",
+        message: err?.message || "Failed to save document set",
+      });
+      showToast(err?.message || "Failed to save document set.");
     } finally {
       setIsSaving(false);
     }
@@ -794,6 +836,14 @@ export default function Home() {
       const allocatedSetDoc = ensureCurrentDocTypesAllocated(currentDoc, "set");
       setCurrentDoc(allocatedSetDoc);
       const success = await exportCompleteSetToPdf(allocatedSetDoc);
+      logEvent({
+        level: success ? "info" : "error",
+        category: "pdf",
+        action: "export_complete_set",
+        message: success
+          ? `Exported 3-in-1 PDF (${allocatedSetDoc.quotationNo} + ${allocatedSetDoc.invoiceNo} + ${allocatedSetDoc.dcNo})`
+          : "Failed to export 3-in-1 PDF",
+      });
       if (success) {
         confetti({ particleCount: 55, spread: 75, origin: { y: 0.3 } });
         showToast(
@@ -802,7 +852,13 @@ export default function Home() {
       } else {
         showToast("Could not generate PDF. Try Print -> Save as PDF.");
       }
-    } catch {
+    } catch (err: any) {
+      logEvent({
+        level: "error",
+        category: "pdf",
+        action: "export_complete_set_error",
+        message: err?.message || "PDF download failed",
+      });
       showToast("PDF download failed.");
     } finally {
       setIsExportingPdf(false);
@@ -819,18 +875,32 @@ export default function Home() {
       );
       setCurrentDoc(allocatedDoc);
       const success = await exportToPdf(allocatedDoc, targetType);
+      const num =
+        targetType === "invoice"
+          ? allocatedDoc.invoiceNo
+          : targetType === "dc"
+          ? allocatedDoc.dcNo
+          : allocatedDoc.quotationNo;
+      logEvent({
+        level: success ? "info" : "error",
+        category: "pdf",
+        action: "export_single_pdf",
+        message: success
+          ? `Exported ${targetType.toUpperCase()} PDF (${num})`
+          : `Failed to export ${targetType.toUpperCase()} PDF`,
+      });
       if (success) {
-        const num =
-          targetType === "invoice"
-            ? allocatedDoc.invoiceNo
-            : targetType === "dc"
-            ? allocatedDoc.dcNo
-            : allocatedDoc.quotationNo;
         showToast(`Downloaded ${num} PDF!`);
       } else {
         showToast("Could not generate PDF.");
       }
-    } catch {
+    } catch (err: any) {
+      logEvent({
+        level: "error",
+        category: "pdf",
+        action: "export_single_pdf_error",
+        message: err?.message || "Single PDF download failed",
+      });
       showToast("PDF download failed.");
     } finally {
       setIsExportingPdf(false);
@@ -900,6 +970,16 @@ export default function Home() {
     setActiveCompany(savedComp);
     setCloudSynced(cloudOk);
 
+    logEvent({
+      level: cloudOk ? "info" : "error",
+      category: "upload",
+      action: cloudOk ? "template_uploaded_synced" : "template_upload_sync_failed",
+      message: cloudOk
+        ? `Uploaded & synced ${slot.toUpperCase()} template "${savedTpl.name}" for ${savedComp.name}`
+        : `Uploaded "${savedTpl.name}" locally but cloud sync failed: ${cloudError || "Unknown error"}`,
+      details: { slot, templateId: savedTpl.id, companyName: savedComp.name, cloudOk },
+    });
+
     const linkedMap = buildCompanyTemplateIdsMap(
       savedComp,
       updatedTemplates,
@@ -936,9 +1016,21 @@ export default function Home() {
 
   // 1-Click Direct Word (.docx) Upload — Zero-Modal Flow for Non-Tech Users
   const handleQuickUploadDocx = async (file: File, docType: DocumentType) => {
+    logEvent({
+      category: "upload",
+      action: "docx_upload_start",
+      message: `Uploading "${file.name}" (${Math.round(file.size / 1024)} KB) for ${docType.toUpperCase()}`,
+      details: { fileName: file.name, sizeBytes: file.size, docType },
+    });
     const buffer = await file.arrayBuffer();
     const parsed = await parseDocxFile(buffer, file.name);
     if (!parsed.text.trim() && parsed.blueprint.columns.length === 0) {
+      logEvent({
+        level: "error",
+        category: "upload",
+        action: "docx_parse_failed",
+        message: `Could not read Word file "${file.name}"`,
+      });
       throw new Error(
         "Could not read this Word file. Please upload a valid .docx file."
       );
@@ -977,6 +1069,13 @@ export default function Home() {
         themeColor: nextActiveTpl.primaryColor,
       })
     );
+    logEvent({
+      level: "warn",
+      category: "upload",
+      action: "template_deleted",
+      message: `Deleted template ${tplId}`,
+      details: { templateId: tplId },
+    });
     showToast("Template removed & synced to cloud.");
   };
 

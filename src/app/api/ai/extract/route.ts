@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fallbackConversationalExtraction } from "@/lib/ai-extractor";
+import { recordServerLog } from "@/lib/server-logs";
 
 export async function POST(req: NextRequest) {
   let promptText = "";
@@ -30,6 +31,15 @@ export async function POST(req: NextRequest) {
         compCtx,
         docCtx
       );
+      await recordServerLog({
+        level: fallbackResult._matched ? "info" : "warn",
+        category: "prompt",
+        action: "ai_extract_fallback",
+        message: fallbackResult._matched
+          ? `Prompt parsed: ${fallbackResult._summary}`
+          : `Prompt not matched: "${promptText.slice(0, 120)}"`,
+        details: { prompt: promptText.slice(0, 180), matched: fallbackResult._matched },
+      });
       return NextResponse.json({
         success: true,
         data: fallbackResult,
@@ -42,16 +52,16 @@ export async function POST(req: NextRequest) {
 
     const systemInstruction = `
 You are an expert commercial accountant, quotation creator, and interactive document editor for a 3-in-1 Document Set (Quotation, Tax Invoice, and Delivery Challan / DC).
-The user interacts with you using voice dictation or typing.
+The user interacts with you using voice dictation or typing in English, Urdu (اردو), or Roman Urdu.
 
 You have two operating modes based on the user's intent:
-1. MODIFICATION MODE (Commands like "Change plot number from 42 to 43", "Set serial number to 2026-0025", "Update amount to 60,000", "Set vehicle number to LEA-9980", "Set sales tax to 18% and give 5% discount"):
+1. MODIFICATION MODE (Commands like "Change plot number from 42 to 43", "Set serial number to 2026-0025", "Update amount to 60,000", "Set sales tax to 18% and give 5% discount"):
    - Modify the provided current document JSON accordingly.
    - NEVER put conversational instructions as an item description!
-2. CREATION MODE (Prompts like "Make complete set for Millat Engineering: 4 Hydraulic Cylinders at 45,000 each..."):
+2. CREATION MODE (Prompts in English, Urdu, or Roman Urdu like "Hanif Textile: 2 Motors 18500", "حنیف ٹیکسٹائل کے لیے 2 موٹر 18500 روپے"):
    - Create a fresh itemized set adhering to commercial standards.
 
-Pakistani number terminology: 1.5 lakh = 150000, 50k = 50000, 60 thousand = 60000.
+Pakistani/Urdu number terminology: 1.5 lakh / ڈیڑھ لاکھ = 150000, 50k / پچاس ہزار = 50000, 60 thousand / ساٹھ ہزار = 60000.
 Return only valid JSON adhering to the specified schema.
 `;
 
